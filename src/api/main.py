@@ -80,11 +80,9 @@ security_engine = SecurityEngine(
 )
 asn_resolver = ASNResolver()
 
-# Compiled Angular app (frontend/). The api Docker image builds it; for local
+# Compiled React UI (frontend/, built by Vite). The api Docker image builds it; for local
 # runs, `npm run build` inside frontend/ or point FRONTEND_DIST_DIR elsewhere.
-FRONTEND_DIST_DIR = Path(
-    os.getenv("FRONTEND_DIST_DIR") or Path(__file__).resolve().parents[2] / "frontend" / "dist" / "cappa" / "browser"
-)
+FRONTEND_DIST_DIR = Path(os.getenv("FRONTEND_DIST_DIR") or Path(__file__).resolve().parents[2] / "frontend" / "dist")
 
 DEFAULT_ALERT_LIMIT = 100
 DEFAULT_MAP_LIMIT = 200
@@ -211,7 +209,7 @@ def _wants_html(request: Request) -> bool:
 
 
 def _spa_index() -> Response:
-    """Serve the Angular shell; the client router and auth guard take it from there."""
+    """Serve the React shell; the client router and auth guard take it from there."""
     index_file = FRONTEND_DIST_DIR / "index.html"
     if not index_file.is_file():
         return PlainTextResponse(
@@ -225,7 +223,7 @@ def _spa_index() -> Response:
 
 
 def _require_user(request: Request) -> tuple[UserSession | None, object]:
-    """Any authenticated user, else 401. The Angular UI redirects to /login on 401."""
+    """Any authenticated user, else 401. The React UI redirects to /login on 401."""
     session = get_current_user(request, repository, SESSION_SECRET)
     if session is None:
         return None, JSONResponse({"detail": "Authentication required"}, status_code=401)
@@ -233,7 +231,7 @@ def _require_user(request: Request) -> tuple[UserSession | None, object]:
 
 
 def _require_analyst(request: Request) -> tuple[UserSession | None, object]:
-    """Analyst or admin, else 403. The Angular UI shows its access-denied screen on 403."""
+    """Analyst or admin, else 403. The React UI shows its access-denied screen on 403."""
     session, err = _require_user(request)
     if err:
         return None, err
@@ -720,7 +718,7 @@ def ready():
 
 
 # ---------------------------------------------------------------------------
-# Angular UI: client-side routes all load the same shell
+# React UI: client-side routes all load the same shell
 # ---------------------------------------------------------------------------
 
 
@@ -759,7 +757,7 @@ def alerts_page(
 
 
 # ---------------------------------------------------------------------------
-# Angular UI: JSON endpoints
+# React UI: JSON endpoints
 # ---------------------------------------------------------------------------
 
 
@@ -1029,6 +1027,6 @@ async def block_ip(request: Request):
     return _serialize_alert(created)
 
 
-# Compiled Angular assets (JS/CSS/icons). Mounted last so every API route wins.
+# Compiled UI assets (JS/CSS/icons). Mounted last so every API route wins.
 if FRONTEND_DIST_DIR.is_dir():
     app.mount("/", StaticFiles(directory=FRONTEND_DIST_DIR), name="frontend")

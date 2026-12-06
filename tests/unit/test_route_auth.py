@@ -47,7 +47,7 @@ READONLY_ALLOWED = {
 }
 HTML = {"accept": "text/html"}
 JSON = {"accept": "*/*"}
-# GET /alerts is the Angular route: with Accept text/html it serves the shell only (no data).
+# GET /alerts is the UI route: with Accept text/html it serves the shell only (no data).
 HTML_SHELL = {("GET", "/alerts")}
 
 

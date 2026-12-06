@@ -7,27 +7,70 @@ updates:
     # A week's delay gives the community time to catch a compromised release.
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      codeql:
+        patterns: ["github/codeql-action*"]
+      github-actions:
+        patterns: ["*"]
+        exclude-patterns: ["github/codeql-action*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: uv
     directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: scapy
+      - dependency-name: pymongo
+      - dependency-name: streamlit
+      - dependency-name: plotly
+      - dependency-name: python-nmap
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directory: /docker
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directories: [/docker, /stack]
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      compose-images:
+        group-by: dependency-name
+        patterns: ["*"]
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: nginx
+        versions: [">= 1.29.0, < 1.30.0"]

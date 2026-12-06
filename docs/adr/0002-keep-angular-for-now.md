@@ -1,5 +1,5 @@
 # 0002. Keep the Angular UI for now
-Date: 2026-11-03 · Status: proposed
+Date: 2026-11-03 · Status: superseded by 0003
 ## Context
 Server-rendered HTML views were replaced with an Angular 22 app of about 2,700 lines across login, dashboard, map, alerts and denied screens. The owner's other projects mostly use React, and moving to React was suggested as a possibility.
 ## Decision

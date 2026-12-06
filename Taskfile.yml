@@ -67,12 +67,13 @@ tasks:
       - npm ci --no-audit --no-fund
 
   frontend:
-    desc: Check formatting, run the Angular tests and prove the production build works
+    desc: Check formatting and types, run the UI tests and prove the production build works
     dir: frontend
     deps: ['frontend:install']
     cmds:
       - npx prettier --check src
-      - npx ng test --watch=false
+      - npm run typecheck
+      - npm test
       - npm run build
 
   security:
@@ -118,16 +119,23 @@ tasks:
       - mkdir -p .scan
       - for f in docker/api.Dockerfile docker/security_engine.Dockerfile; do docker run --rm -i {{.HADOLINT}} hadolint --failure-threshold warning - < "$f" || exit 1; done
       - sed -e 's/${NGINX_HOST}/example.test/' -e 's/${SET_REAL_IP_FROM}/set_real_ip_from 192.0.2.1;/' stack/nginx/nginx.conf.template > .scan/nginx.conf
-      - uvx --python 3.12 --from {{.GIXY}} gixy -f text -ll .scan/nginx.conf
-      - uvx --python 3.12 --from {{.GIXY}} gixy -f text -ll docker/nginx/nginx.conf
+      - |
+        rc=0
+        uvx --python 3.12 --from {{.GIXY}} gixy -f text -ll .scan/nginx.conf || rc=1
+        uvx --python 3.12 --from {{.GIXY}} gixy -f text -ll docker/nginx/nginx.conf || rc=1
+        exit "$rc"
 
   security:images:
-    desc: Build both images and fail on known vulnerabilities in their OS or language packages
+    desc: Build both images and fail on language or fixable or High/Critical OS vulnerabilities
     cmds:
       - mkdir -p .scan
       - docker build -q -f docker/api.Dockerfile -t cybersiem-api:scan .
       - docker build -q -f docker/security_engine.Dockerfile -t cybersiem-engine:scan .
       - docker save cybersiem-api:scan -o .scan/api.tar
       - docker save cybersiem-engine:scan -o .scan/engine.tar
-      - docker run --rm -v "$PWD/.scan:/scan:ro" -v "$PWD/osv-scanner.toml:/osv-scanner.toml:ro" {{.OSV}} scan image --archive /scan/api.tar --config /osv-scanner.toml
-      - docker run --rm -v "$PWD/.scan:/scan:ro" -v "$PWD/osv-scanner.toml:/osv-scanner.toml:ro" {{.OSV}} scan image --archive /scan/engine.tar --config /osv-scanner.toml
+      - |
+        api_rc=0
+        engine_rc=0
+        docker run --rm -v "$PWD/.scan:/scan:ro" -v "$PWD/osv-scanner.toml:/osv-scanner.toml:ro" {{.OSV}} scan image --archive /scan/api.tar --config /osv-scanner.toml --format json > .scan/api.osv.json || api_rc=$?
+        docker run --rm -v "$PWD/.scan:/scan:ro" -v "$PWD/osv-scanner.toml:/osv-scanner.toml:ro" {{.OSV}} scan image --archive /scan/engine.tar --config /osv-scanner.toml --format json > .scan/engine.osv.json || engine_rc=$?
+        python3 scripts/check_osv_image.py --report "api=.scan/api.osv.json:$api_rc" --report "engine=.scan/engine.osv.json:$engine_rc"

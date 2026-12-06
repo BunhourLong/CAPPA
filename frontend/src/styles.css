@@ -1,6 +1,6 @@
 /*
  * Global tokens and primitives shared by every screen. Screen-specific layout
- * lives in each component's own .css file.
+ * lives in each screen's own .module.css file.
  */
 
 :root {
