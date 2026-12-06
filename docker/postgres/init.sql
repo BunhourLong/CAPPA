@@ -109,3 +109,16 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor);
+
+CREATE TABLE IF NOT EXISTS engine_state (
+    log_path TEXT PRIMARY KEY,
+    device BIGINT,
+    inode BIGINT,
+    byte_offset BIGINT NOT NULL DEFAULT 0,
+    last_heartbeat_at TIMESTAMPTZ,
+    last_line_at TIMESTAMPTZ,
+    parse_failure_count BIGINT NOT NULL DEFAULT 0,
+    last_parse_failure_at TIMESTAMPTZ,
+    last_parse_failure_sample TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -15,6 +15,7 @@ PUBLIC = {
     ("POST", "/logout"),  # clears own cookie
     ("POST", "/api/auth/logout"),  # clears own cookie
     ("GET", "/health"),  # liveness probe
+    ("GET", "/ready"),  # readiness probe
     ("GET", "/"),  # UI shell (JSON status for non-HTML clients)
     ("GET", "/login"),  # UI shell
     ("GET", "/dashboard"),  # UI shell, data comes from guarded /api/ui/*

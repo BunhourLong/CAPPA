@@ -12,7 +12,10 @@ import pytest
 from src.security_engine.enforcement import NginxBlocklistManager
 from src.security_engine.repository import SecurityRepository
 
-TRUNCATE_SQL = "TRUNCATE events, alerts, ip_reputations, ip_reputation_transitions, audit_logs RESTART IDENTITY CASCADE"
+TRUNCATE_SQL = (
+    "TRUNCATE events, alerts, ip_reputations, ip_reputation_transitions, audit_logs, engine_state "
+    "RESTART IDENTITY CASCADE"
+)
 
 
 def _wait_ready(url: str, timeout_s: float = 30.0) -> None:

@@ -14,7 +14,7 @@ services:
       - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
   nginx:
-    image: nginx:1.28-alpine
+    image: nginx:1.31-alpine
     container_name: cybersiem_nginx
     ports:
       - "8088:80"
@@ -66,6 +66,7 @@ services:
       INGEST_TOKEN: ${INGEST_TOKEN:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ENGINE_STALE_AFTER_SECONDS: ${ENGINE_STALE_AFTER_SECONDS-30.0}
     ports:
       - "8000:8000"
     volumes:
@@ -90,6 +91,11 @@ services:
       REPUTATION_REPEATED_MEDIUM_ALERT_COUNT: "3"
       RATE_ABUSE_THRESHOLD: ${RATE_ABUSE_THRESHOLD-30}
       RATE_ABUSE_WINDOW_SECONDS: ${RATE_ABUSE_WINDOW_SECONDS-60}
+      MAX_LOG_LINE_BYTES: ${MAX_LOG_LINE_BYTES-262144}
+      PARSE_FAILURE_LOG_INTERVAL_SECONDS: ${PARSE_FAILURE_LOG_INTERVAL_SECONDS-60.0}
+      ENGINE_HEARTBEAT_INTERVAL_SECONDS: ${ENGINE_HEARTBEAT_INTERVAL_SECONDS-5.0}
+      LOG_TAIL_REPLAY_MAX_AGE_SECONDS: ${LOG_TAIL_REPLAY_MAX_AGE_SECONDS-900.0}
+      LOG_LEVEL: ${LOG_LEVEL-INFO}
     volumes:
       - nginx_logs:/var/log/nginx
       - nginx_dynamic:/shared-nginx
