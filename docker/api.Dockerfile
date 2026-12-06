@@ -1,7 +1,5 @@
-# ── Angular UI (frontend/) ───────────────────────────────────────────────────
+# ── React UI (frontend/) ─────────────────────────────────────────────────────
 FROM node:24-slim AS frontend
-
-ENV NG_CLI_ANALYTICS=false
 
 WORKDIR /frontend
 
@@ -32,6 +30,6 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 COPY src ./src
 # Served by src/api/main.py (FRONTEND_DIST_DIR default).
-COPY --from=frontend /frontend/dist/cappa/browser ./frontend/dist/cappa/browser
+COPY --from=frontend /frontend/dist ./frontend/dist
 
 CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

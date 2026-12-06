@@ -3,7 +3,7 @@
 Long-form plan: `plan.md`. Do NOT read it whole; read only the section a task cites (e.g. "plan.md §3").
 
 ## Stack
-- API: Python 3.12, FastAPI (`src/api`), serves the built Angular 22 UI (`frontend/`). Each screen keeps separate `.html` / `.ts` / `.css` files.
+- API: Python 3.12, FastAPI (`src/api`), serves the built React 19 + Vite UI (`frontend/`, strict TypeScript). Each screen is a `.tsx` component with its own CSS Module.
 - Engine: `src/security_engine`: `service.py` tails the NGINX log → `detectors/` → `enforcement.py` scores → `enforcement_service.py` applies → `NginxBlocklistManager` writes `blocklist.conf`.
 - Data: PostgreSQL 16. NGINX 1.27 is the enforcement point. Containers: `api`, `security_engine`, `postgres`, `nginx`.
 - `docker/` is the local stack. `stack/` is the deployment stack and also needs `../../bookmark-publisher`.
@@ -22,7 +22,7 @@ Long-form plan: `plan.md`. Do NOT read it whole; read only the section a task ci
 5. Client IP comes only from the trusted proxy chain, never from a leftmost `X-Forwarded-For` value or an unauthenticated request body.
 6. A block must be explainable (reason + source alerts) and reversible. Auto-blocking never touches protected ranges (T-008).
 7. Reads don't write. GET requests don't change state (T-011).
-8. `src/api/schemas.py` and `frontend/src/app/core/models.ts` change together.
+8. `src/api/schemas.py` and `frontend/src/core/models.ts` change together.
 9. Ordinary traffic is never auto-blocked, enforced by the benign corpus (T-007).
 
 ## Conventions

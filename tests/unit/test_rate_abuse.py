@@ -78,6 +78,14 @@ def _rate_abuse_alerts(events) -> list[str]:
         "/siem/assets/main-4F3A9C2D.js",
         "/siem/favicon.ico",
         "/assets/icons/logo-4F3A9C2D.svg",
+        # Vite (React UI) bundles live under assets/, at the root or behind /siem/.
+        "/assets/index-4F3A9C2D.js",
+        "/assets/index-4F3A9C2D.css",
+        "/assets/DashboardPage-9a8b7c6d.css",
+        "/assets/DashboardPage-9a8b7c6d.js",
+        "/siem/assets/index-4F3A9C2D.js",
+        "/siem/assets/index-4F3A9C2D.css",
+        "/siem/assets/AlertsPage-Bx_1-Q2c.js",
     ],
 )
 def test_successful_asset_gets_are_static(target):

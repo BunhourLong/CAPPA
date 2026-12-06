@@ -6,7 +6,7 @@
 ![NGINX](https://img.shields.io/badge/NGINX-1.27-009639?logo=nginx&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
-Cappa is a self-hosted security layer in front of a website or API. NGINX writes `access.log`; the security engine tails it, runs eight detectors, scores IP reputation and writes an NGINX blocklist. A FastAPI app serves an Angular dashboard to analysts, with events, alerts, reputation history and audit records stored in PostgreSQL 16.
+Cappa is a self-hosted security layer in front of a website or API. NGINX writes `access.log`; the security engine tails it, runs eight detectors, scores IP reputation and writes an NGINX blocklist. A FastAPI app serves a React dashboard to analysts, with events, alerts, reputation history and audit records stored in PostgreSQL 16.
 
 ---
 
@@ -223,7 +223,7 @@ docker compose logs -f
 | **ScrapingDetector** | `scraping` | Successful GET requests to many distinct endpoints | 50 GETs across 30+ unique endpoints in 60 s | Medium |
 | **UserAgentRotationDetector** | `user_agent_rotation` | User-agent cycling and generic bot clients | 5 distinct user agents in 300 s | High if a generic bot user agent is present, otherwise Medium |
 
-Rate-abuse limits are configurable with `RATE_ABUSE_THRESHOLD` and `RATE_ABUSE_WINDOW_SECONDS` (defaults: 30 dynamic requests in 60 s) in both the API and the security engine. Successful static asset requests do not count: Angular's hashed bundles at the app root (`main-*.js`, `styles-*.css`, `polyfills-*.js` and lazy `chunk-*.js`) with or without the `/siem/` mount, and files under asset directories. Missing or error responses, and ambiguous server-side names such as `x.php.js`, still count.
+Rate-abuse limits are configurable with `RATE_ABUSE_THRESHOLD` and `RATE_ABUSE_WINDOW_SECONDS` (defaults: 30 dynamic requests in 60 s) in both the API and the security engine. Successful static asset requests do not count: files under asset directories (including the UI's own Vite bundles in `/assets/`), and Angular's hashed bundles at the app root (`main-*.js`, `styles-*.css`, `polyfills-*.js` and lazy `chunk-*.js`) for protected Angular sites, each with or without the `/siem/` mount. Missing or error responses, and ambiguous server-side names such as `x.php.js`, still count.
 
 ### Reputation Scoring
 
@@ -281,7 +281,7 @@ Analysts can view alerts and block/unblock IPs. Trust, whitelist, suppression an
 | GeoIP | MaxMind GeoLite2 (City + ASN) |
 | Data validation | Pydantic v2 |
 | Containerisation | Docker, Docker Compose v2 |
-| Frontend | Angular 22 (standalone components, signals), Leaflet, Vitest |
+| Frontend | React 19, Vite, React Router, Leaflet, Vitest + Testing Library |
 
 ---
 
@@ -303,19 +303,20 @@ task fmt        # format Python and frontend code
 
 ## Frontend Development
 
-The UI lives in `frontend/` (Angular 22). Each screen is a standalone component with its own `.html`, `.ts` and `.css` files; shared styles are in `frontend/src/styles.css`. The Docker build compiles the UI into the API image, so `docker compose up` needs nothing extra.
+The UI lives in `frontend/` (React 19 + Vite, strict TypeScript). Each screen is a `.tsx` component with its own CSS Module; shared tokens and primitives are in `frontend/src/styles.css`. The Docker build compiles the UI into the API image, so `docker compose up` needs nothing extra.
 
-For live reload, start the API on `http://localhost:8000` (the proxy target in `frontend/proxy.conf.json`) and start the dev server:
+For live reload, start the API on `http://localhost:8000` (the `/api` proxy target in `frontend/vite.config.ts`) and start the dev server:
 
 ```bash
 cd frontend
 npm ci
 npm start          # http://localhost:4200
-npm test           # unit tests (Vitest)
-npm run build      # production bundle → frontend/dist/cappa/browser
+npm run typecheck  # tsc --noEmit (Vite itself does not type-check)
+npm test           # unit and component tests (Vitest + Testing Library)
+npm run build      # type-check, then production bundle → frontend/dist
 ```
 
-The UI talks to FastAPI through relative JSON endpoints under `/api/`: `/api/auth/*`, `/api/ui/dashboard`, `/api/ui/map-points`, `/api/ui/alerts`, `/api/alerts/{id}/status`, `/api/blocked-ips` and `/api/ip-controls`.
+The build uses relative asset URLs (`./assets/...`) and reads `<base href>` for router paths and API URLs, so the same bundle works at `/` and behind the stack proxy at `/siem/`. The UI talks to FastAPI through JSON endpoints under `/api/`: `/api/auth/*`, `/api/ui/dashboard`, `/api/ui/map-points`, `/api/ui/alerts`, `/api/alerts/{id}/status`, `/api/blocked-ips` and `/api/ip-controls`.
 
 ---
 
@@ -328,11 +329,11 @@ cybersiem/
 │   ├── api.Dockerfile
 │   ├── security_engine.Dockerfile
 │   └── postgres/init.sql        # Schema: events, alerts, reputations, transitions, users, audit
-├── frontend/                    # Angular UI (served by the FastAPI container)
-│   └── src/app/
-│       ├── core/                # API client, session, guards, shared helpers
-│       ├── shared/app-header/   # Top bar
-│       └── pages/               # login, dashboard (+ attack-map), alerts, denied
+├── frontend/                    # React UI (served by the FastAPI container)
+│   └── src/
+│       ├── core/                # API client, session, base path, shared helpers
+│       ├── shared/              # Top bar and route guards
+│       └── pages/               # login, dashboard (+ attack map), alerts, denied
 ├── scripts/                     # Admin bootstrap and helper scripts
 ├── src/
 │   ├── api/                     # FastAPI app (main.py, auth.py, schemas.py)

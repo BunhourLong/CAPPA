@@ -2,12 +2,17 @@ rules:
   - id: no-raw-html-sink
     languages: [typescript]
     severity: ERROR
-    message: Alert fields hold attacker-controlled text. Build DOM nodes with textContent, as attack-map.ts does.
+    message: Alert fields hold attacker-controlled text. Build DOM nodes with textContent, as AttackMap.tsx does. Render text through JSX, never dangerouslySetInnerHTML.
     pattern-either:
       - pattern: $X.innerHTML = $Y
       - pattern: $X.outerHTML = $Y
       - pattern: $X.insertAdjacentHTML(...)
       - pattern: document.write(...)
+      # React's raw HTML escape hatch, as a JSX attribute or a createElement prop.
+      - pattern: <$EL dangerouslySetInnerHTML=$X />
+      - pattern: '{..., dangerouslySetInnerHTML: $X, ...}'
+      - pattern: $X.dangerouslySetInnerHTML = $Y
+      - pattern: $X["dangerouslySetInnerHTML"] = $Y
       - pattern: $X.bindPopup("...")
       - pattern: $S.bypassSecurityTrustHtml(...)
       - pattern: $S.bypassSecurityTrustScript(...)
