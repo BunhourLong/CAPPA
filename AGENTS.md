@@ -5,7 +5,7 @@ Long-form plan: `plan.md`. Do NOT read it whole; read only the section a task ci
 ## Stack
 - API: Python 3.12, FastAPI (`src/api`), serves the built React 19 + Vite UI (`frontend/`, strict TypeScript). Each screen is a `.tsx` component with its own CSS Module.
 - Engine: `src/security_engine`: `service.py` tails the NGINX log → `detectors/` → `enforcement.py` scores → `enforcement_service.py` applies → `NginxBlocklistManager` writes `blocklist.conf`.
-- Data: PostgreSQL 16. NGINX 1.27 is the enforcement point. Containers: `api`, `security_engine`, `postgres`, `nginx`.
+- Data: PostgreSQL 16. NGINX 1.28 is the enforcement point. Containers: `api`, `security_engine`, `postgres`, `nginx`.
 - `docker/` is the local stack. `stack/` is the deployment stack and also needs `../../bookmark-publisher`.
 
 ## Commands (run from repo root)
