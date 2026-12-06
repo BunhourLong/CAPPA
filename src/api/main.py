@@ -53,6 +53,7 @@ from src.api.schemas import (
 )
 from src.core.geo import describe_ip_scope, lookup_ip_location
 from src.core.http_models import DetectionAlert, HTTPLogEvent
+from src.security_engine.enforcement import ensure_utc, positive_float_env, utc_now
 from src.security_engine.enforcement_service import EnforcementService
 from src.security_engine.engine import SecurityEngine
 from src.security_engine.intelligence import ASNResolver
@@ -60,6 +61,7 @@ from src.security_engine.repository import SecurityRepository
 
 # Validate before the repository (or anything else) is constructed: fail closed at import.
 SESSION_SECRET = load_session_secret()
+ENGINE_STALE_AFTER_SECONDS = positive_float_env("ENGINE_STALE_AFTER_SECONDS", 30.0)
 
 # Interactive docs expose the full API surface: off unless explicitly enabled for local dev.
 _DOCS_ON = os.getenv("API_DOCS_ENABLED", "").lower() == "true"
@@ -90,7 +92,7 @@ Hours = Annotated[int, Query(ge=1, le=720)]
 MAX_MAP_SCAN_LIMIT = 2000
 INGEST_MAX_CLOCK_SKEW = timedelta(hours=1)  # caller-supplied timestamps must be this close to now
 
-_NO_CACHE_PATHS = frozenset({"/login"})
+_NO_CACHE_PATHS = frozenset({"/login", "/ready"})
 _NO_CACHE_PREFIX = "/api/"
 
 _PayloadModel = TypeVar("_PayloadModel", bound=BaseModel)
@@ -649,6 +651,70 @@ def root(request: Request):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    stale_after = positive_float_env("ENGINE_STALE_AFTER_SECONDS", 30.0)
+    try:
+        state = repository.get_engine_readiness_state()
+    except Exception:  # noqa: BLE001 — public probe must never leak raw errors or paths
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "reason": "db_unreachable",
+                "db": "error",
+                "heartbeat_age_seconds": None,
+                "last_line_age_seconds": None,
+                "parse_failure_count": None,
+            },
+        )
+
+    now = utc_now()
+    row = state if isinstance(state, dict) else None
+    last_heartbeat_at = ensure_utc(row.get("last_heartbeat_at")) if row is not None else None
+    last_line_at = ensure_utc(row.get("last_line_at")) if row is not None else None
+    raw_failures = row.get("parse_failure_count") if row is not None else None
+    parse_failure_count = int(raw_failures) if isinstance(raw_failures, int) else (0 if row is not None else None)
+    last_line_age = round(max(0.0, (now - last_line_at).total_seconds()), 3) if last_line_at is not None else None
+
+    if last_heartbeat_at is None:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "reason": "no_heartbeat",
+                "db": "ok",
+                "heartbeat_age_seconds": None,
+                "last_line_age_seconds": last_line_age,
+                "parse_failure_count": parse_failure_count,
+            },
+        )
+
+    raw_heartbeat_age = (now - last_heartbeat_at).total_seconds()
+    heartbeat_age = round(max(0.0, raw_heartbeat_age), 3)
+    if raw_heartbeat_age > stale_after:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "reason": "engine_stale",
+                "db": "ok",
+                "heartbeat_age_seconds": heartbeat_age,
+                "last_line_age_seconds": last_line_age,
+                "parse_failure_count": parse_failure_count,
+            },
+        )
+
+    return {
+        "status": "ready",
+        "reason": "ok",
+        "db": "ok",
+        "heartbeat_age_seconds": heartbeat_age,
+        "last_line_age_seconds": last_line_age,
+        "parse_failure_count": parse_failure_count,
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -298,6 +298,23 @@ class SecurityRepository:
                 )
                 """,
             ),
+            (
+                "engine_state",
+                """
+                CREATE TABLE IF NOT EXISTS engine_state (
+                    log_path TEXT PRIMARY KEY,
+                    device BIGINT,
+                    inode BIGINT,
+                    byte_offset BIGINT NOT NULL DEFAULT 0,
+                    last_heartbeat_at TIMESTAMPTZ,
+                    last_line_at TIMESTAMPTZ,
+                    parse_failure_count BIGINT NOT NULL DEFAULT 0,
+                    last_parse_failure_at TIMESTAMPTZ,
+                    last_parse_failure_sample TEXT,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """,
+            ),
         )
         # Keep ip_reputations DDL before alerts DDL to avoid lock-order deadlocks.
         columns_ddl = (
@@ -505,6 +522,7 @@ class SecurityRepository:
                         "ip_reputation_transitions",
                         "users",
                         "audit_logs",
+                        "engine_state",
                     )
                     for target_table in ddl_order:
                         if target_table in existing_tables:
@@ -1547,3 +1565,121 @@ class SecurityRepository:
                     (limit,),
                 )
                 return list(cur.fetchall())
+
+    def ping(self) -> bool:
+        with self.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                cur.fetchone()
+        return True
+
+    def get_tail_state(self, log_path: str) -> dict | None:
+        with self.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        log_path,
+                        device,
+                        inode,
+                        byte_offset,
+                        last_heartbeat_at,
+                        last_line_at,
+                        parse_failure_count,
+                        last_parse_failure_at,
+                        last_parse_failure_sample,
+                        updated_at
+                    FROM engine_state
+                    WHERE log_path = %s
+                    """,
+                    (log_path,),
+                )
+                return cur.fetchone()
+
+    def save_tail_state(
+        self,
+        log_path: str,
+        *,
+        device: int | None = None,
+        inode: int | None = None,
+        byte_offset: int | None = None,
+        last_heartbeat_at: datetime | None = None,
+        last_line_at: datetime | None = None,
+        parse_failure_count: int = 0,
+        last_parse_failure_at: datetime | None = None,
+        last_parse_failure_sample: str | None = None,
+    ) -> None:
+        with self._transact() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO engine_state (
+                        log_path,
+                        device,
+                        inode,
+                        byte_offset,
+                        last_heartbeat_at,
+                        last_line_at,
+                        parse_failure_count,
+                        last_parse_failure_at,
+                        last_parse_failure_sample,
+                        updated_at
+                    )
+                    VALUES (%s, %s, %s, COALESCE(%s::bigint, 0), %s, %s, %s, %s, %s, NOW())
+                    ON CONFLICT (log_path) DO UPDATE SET
+                        device = COALESCE(EXCLUDED.device, engine_state.device),
+                        inode = COALESCE(EXCLUDED.inode, engine_state.inode),
+                        byte_offset = CASE
+                            WHEN %s::bigint IS NULL THEN engine_state.byte_offset
+                            ELSE EXCLUDED.byte_offset
+                        END,
+                        last_heartbeat_at = COALESCE(EXCLUDED.last_heartbeat_at, engine_state.last_heartbeat_at),
+                        last_line_at = COALESCE(EXCLUDED.last_line_at, engine_state.last_line_at),
+                        parse_failure_count = GREATEST(engine_state.parse_failure_count, EXCLUDED.parse_failure_count),
+                        last_parse_failure_at = COALESCE(
+                            EXCLUDED.last_parse_failure_at,
+                            engine_state.last_parse_failure_at
+                        ),
+                        last_parse_failure_sample = COALESCE(
+                            EXCLUDED.last_parse_failure_sample,
+                            engine_state.last_parse_failure_sample
+                        ),
+                        updated_at = NOW()
+                    """,
+                    (
+                        log_path,
+                        device,
+                        inode,
+                        byte_offset,
+                        last_heartbeat_at,
+                        last_line_at,
+                        parse_failure_count,
+                        last_parse_failure_at,
+                        last_parse_failure_sample,
+                        byte_offset,
+                    ),
+                )
+
+    def get_engine_readiness_state(self, log_path: str | None = None) -> dict | None:
+        """Read-only probe snapshot: omits log_path and parse failure samples."""
+        with self.connection() as conn:
+            with conn.cursor() as cur:
+                if log_path is not None:
+                    cur.execute(
+                        """
+                        SELECT last_heartbeat_at, last_line_at, parse_failure_count
+                        FROM engine_state
+                        WHERE log_path = %s
+                        """,
+                        (log_path,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT last_heartbeat_at, last_line_at, parse_failure_count
+                        FROM engine_state
+                        ORDER BY last_heartbeat_at DESC NULLS LAST, updated_at DESC
+                        LIMIT 1
+                        """
+                    )
+                return cur.fetchone()

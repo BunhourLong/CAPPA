@@ -84,6 +84,11 @@ def test_get_routes_write_nothing(api_client, fake_repository, monkeypatch, tmp_
     fake_repository.count_ip_states.return_value = {}
     fake_repository.list_recent_reputation_transitions.return_value = []
     fake_repository.get_distinct_alert_types.return_value = []
+    fake_repository.get_engine_readiness_state.return_value = {
+        "last_heartbeat_at": datetime.now(timezone.utc),
+        "last_line_at": datetime.now(timezone.utc),
+        "parse_failure_count": 0,
+    }
     api_client.cookies.set("siem_session", create_session_cookie(1, os.environ["SESSION_SECRET"]))
 
     enforcement = create_autospec(EnforcementService, instance=True)
