@@ -1,9 +1,10 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { apiUrl, resolveRouterBasename } from '../../core/base-path';
 import type { MapPoint } from '../../core/models';
 import { AttackMap } from './AttackMap';
 
@@ -22,6 +23,7 @@ const fake = vi.hoisted(() => {
       fitBounds: ReturnType<typeof vi.fn>;
     }[],
     popups: [] as unknown[],
+    tiles: [] as string[],
     markers: 0,
     rings: [] as number[],
   };
@@ -47,7 +49,10 @@ const fake = vi.hoisted(() => {
       state.maps.push(map);
       return map;
     },
-    tileLayer: () => layer(),
+    tileLayer: (url: string) => {
+      state.tiles.push(url);
+      return layer();
+    },
     layerGroup: () => ({ addTo: () => undefined, clearLayers: () => undefined }),
     circle: (_at: unknown, options: { radius: number }) => {
       state.rings.push(options.radius);
@@ -82,13 +87,17 @@ function point(overrides: Partial<MapPoint> = {}): MapPoint {
   };
 }
 
+function AlertsLocation() {
+  return <p>Alerts screen{useLocation().search}</p>;
+}
+
 function renderMap(points: MapPoint[] | null, failed = false) {
   return render(
     <StrictMode>
-      <MemoryRouter initialEntries={['/dashboard']}>
+      <MemoryRouter basename={resolveRouterBasename()} initialEntries={[apiUrl('dashboard')]}>
         <Routes>
           <Route path="/dashboard" element={<AttackMap points={points} failed={failed} />} />
-          <Route path="/alerts" element={<p>Alerts screen</p>} />
+          <Route path="/alerts" element={<AlertsLocation />} />
         </Routes>
       </MemoryRouter>
     </StrictMode>,
@@ -105,6 +114,7 @@ describe('AttackMap', () => {
   beforeEach(() => {
     fake.state.maps.length = 0;
     fake.state.popups.length = 0;
+    fake.state.tiles.length = 0;
     fake.state.markers = 0;
     fake.state.rings.length = 0;
   });
@@ -156,6 +166,10 @@ describe('AttackMap', () => {
       'A',
     ]);
     expect(element.textContent).toContain(XSS);
+    expect(element.querySelector('a')).toHaveAttribute(
+      'href',
+      '/alerts?ip=%3Cimg+src%3Dx+onerror%3Dalert%281%29%3E',
+    );
     expect(element.textContent).toContain(`Network: ${XSS}`);
     expect(element.textContent).toContain('Hosted network (VPN/proxy/datacenter)');
   });
@@ -179,11 +193,40 @@ describe('AttackMap', () => {
     renderMap([point()]);
 
     const link = popup().querySelector('a');
-    expect(link?.getAttribute('href')).toBe('/siem/alerts');
+    expect(link?.getAttribute('href')).toBe('/siem/alerts?ip=203.0.113.7');
+    const origins = screen.getByRole('group', { name: 'Origins, open alerts by IP' });
+    expect(origins.querySelector('a')).toHaveAttribute('href', '/siem/alerts?ip=203.0.113.7');
     document.body.append(link as HTMLAnchorElement);
     await userEvent.click(link as HTMLAnchorElement);
-    expect(await screen.findByText('Alerts screen')).toBeInTheDocument();
+    expect(await screen.findByText('Alerts screen?ip=203.0.113.7')).toBeInTheDocument();
     link?.remove();
+  });
+
+  it('uses light CARTO tiles and lists each geolocated origin once', () => {
+    renderMap([point(), point(), point({ ip: '198.51.100.1', lat: Number.NaN })]);
+    expect(fake.state.tiles).toContain(
+      'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    );
+    const origins = screen.getByRole('group', { name: 'Origins, open alerts by IP' });
+    expect(origins.querySelectorAll('a')).toHaveLength(1);
+    expect(origins).toHaveTextContent('Paris, France');
+    expect(origins).toHaveTextContent('203.0.113.7');
+  });
+
+  it('uses the highest severity for duplicate IPs in either order', () => {
+    const high = point();
+    const low = point({ severity: 'low' });
+
+    for (const points of [
+      [high, low],
+      [low, high],
+    ]) {
+      const { unmount } = renderMap(points);
+      const origin = screen.getByRole('link', { name: /203\.0\.113\.7/ });
+      const dot = origin.querySelector<HTMLElement>('.attack-map__origin-dot');
+      expect(dot?.style.background).toBe('var(--crit)');
+      unmount();
+    }
   });
 
   it('caps accuracy rings, skips bad coordinates and reports the marker count', () => {
