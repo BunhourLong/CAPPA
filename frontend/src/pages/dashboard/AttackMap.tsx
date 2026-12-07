@@ -2,20 +2,22 @@ import 'leaflet/dist/leaflet.css';
 import './AttackMap.css';
 
 import * as L from 'leaflet';
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate, type NavigateFunction } from 'react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, type NavigateFunction } from 'react-router';
 
 import { apiUrl } from '../../core/base-path';
 import { joinPresent } from '../../core/format';
 import type { MapPoint } from '../../core/models';
+import { alertIpPath } from '../../core/shortcuts';
 
 const WORLD_CENTER: L.LatLngTuple = [20, 0];
 const MAX_ACCURACY_RING_KM = 250;
+const SEVERITY_ORDER = ['low', 'medium', 'high'];
 
 function severityColor(severity: string): string {
-  if (severity === 'high') return '#ef4444';
-  if (severity === 'medium') return '#f59e0b';
-  return '#22c55e';
+  if (severity === 'high') return 'var(--crit)';
+  if (severity === 'medium') return 'var(--hold)';
+  return 'var(--safe)';
 }
 
 function formatAccuracy(radiusKm: number | null): string {
@@ -49,12 +51,15 @@ function buildPopup(point: MapPoint, navigate: NavigateFunction): HTMLElement {
   }
 
   const link = document.createElement('a');
-  link.href = apiUrl('alerts');
+  const path = alertIpPath(point.ip);
+  link.href = apiUrl(path);
   link.className = 'map-popup__link';
   link.textContent = 'Open alerts';
   link.addEventListener('click', (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+      return;
     event.preventDefault();
-    void navigate('/alerts');
+    void navigate(path);
   });
   popup.append(link);
   return popup;
@@ -72,6 +77,10 @@ export function AttackMap({
   const [leaflet, setLeaflet] = useState<{ map: L.Map; markers: L.LayerGroup } | null>(null);
   const [status, setStatus] = useState('Loading map data and IP geolocation details...');
   const navigate = useNavigate();
+  const validPoints = useMemo(
+    () => points?.filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lon)) ?? [],
+    [points],
+  );
 
   useEffect(() => {
     const map = L.map(host.current as HTMLDivElement, {
@@ -79,7 +88,7 @@ export function AttackMap({
       attributionControl: true,
     }).setView(WORLD_CENTER, 2);
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
     }).addTo(map);
@@ -113,13 +122,8 @@ export function AttackMap({
     }
 
     const bounds: L.LatLngTuple[] = [];
-    for (const point of points) {
-      const lat = Number(point.lat);
-      const lon = Number(point.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-        continue;
-      }
-
+    for (const point of validPoints) {
+      const { lat, lon } = point;
       const color = severityColor(point.severity);
       const radiusKm = Number(point.accuracy_radius_km);
       if (Number.isFinite(radiusKm) && radiusKm > 0) {
@@ -157,7 +161,21 @@ export function AttackMap({
       map.fitBounds(bounds, { padding: [30, 30] });
     }
     setStatus(`Showing ${bounds.length} geolocated alert marker(s).`);
-  }, [leaflet, points, failed, navigate]);
+  }, [leaflet, points, failed, navigate, validPoints]);
+
+  const originsByIp = new Map<string, MapPoint>();
+  for (const point of validPoints) {
+    const current = originsByIp.get(point.ip);
+    if (
+      !current ||
+      SEVERITY_ORDER.indexOf(point.severity) > SEVERITY_ORDER.indexOf(current.severity)
+    ) {
+      originsByIp.set(point.ip, point);
+    }
+  }
+  const origins = [...originsByIp.values()].sort((left, right) =>
+    joinPresent([left.country, left.city]).localeCompare(joinPresent([right.country, right.city])),
+  );
 
   return (
     <div className="app-attack-map">
@@ -165,6 +183,21 @@ export function AttackMap({
       <p className="attack-map__status" role="status">
         {status}
       </p>
+      {!failed && origins.length > 0 && (
+        <div className="attack-map__origins" role="group" aria-label="Origins, open alerts by IP">
+          {origins.map((point) => (
+            <Link key={point.ip} className="attack-map__origin" to={alertIpPath(point.ip)}>
+              <span
+                aria-hidden="true"
+                className="attack-map__origin-dot"
+                style={{ background: severityColor(point.severity) }}
+              />
+              {joinPresent([point.city, point.country]) || 'Location unavailable'}
+              <span className="mono">{point.ip}</span>
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

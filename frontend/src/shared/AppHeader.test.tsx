@@ -22,6 +22,19 @@ describe('AppHeader', () => {
     expect(within(nav).getByRole('link', { name: 'Alerts' })).not.toHaveAttribute('aria-current');
     expect(within(nav).getByText('admin-user')).toBeInTheDocument();
     expect(within(nav).getByText('admin').className).toMatch(/role-badge--admin/);
+    expect(within(nav).getByText('admin').className).toMatch(/role-badge\b/);
+    expect(within(nav).getByRole('button', { name: 'Jump to…' })).toBeInTheDocument();
+  });
+
+  it('shows a lock cue on Alerts for readonly users', async () => {
+    signIn(user('readonly'));
+    vi.spyOn(siemApi, 'dashboard').mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(siemApi, 'mapPoints').mockReturnValue(new Promise(() => undefined));
+    renderApp('/dashboard');
+
+    const link = await screen.findByRole('link', { name: 'Alerts (analyst access required)' });
+    expect(link.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText('readonly').className).toMatch(/role-badge--readonly/);
   });
 
   it('shows only the dashboard link and sign-out in minimal mode', async () => {

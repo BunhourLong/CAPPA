@@ -2,7 +2,11 @@ import { NavLink } from 'react-router';
 
 import { cx } from '../core/format';
 import { useSession } from '../core/session';
+import { paletteShortcut } from '../core/shortcuts';
 import s from './AppHeader.module.css';
+import { CappaLogo } from './CappaLogo';
+import { useCommandPalette } from './CommandPalette';
+import { Icon } from './Icons';
 
 const navClass = ({ isActive }: { isActive: boolean }) => cx('btn', isActive && s['is-active']);
 
@@ -15,6 +19,8 @@ export function AppHeader({
   minimal?: boolean;
 }) {
   const session = useSession();
+  const { openPalette } = useCommandPalette();
+  const readonly = session.user?.role === 'readonly';
   const signOutButton = (
     <button
       type="button"
@@ -29,8 +35,11 @@ export function AppHeader({
   return (
     <header className={s['header']}>
       <div className={cx('container', s['header__inner'])}>
-        <div>
-          <h1 className={s['header__brand']}>Cappa</h1>
+        <div className={s['header__masthead']}>
+          <h1 className={s['header__brand']}>
+            <CappaLogo />
+            Cappa
+          </h1>
           <p className={s['header__subtitle']}>{subtitle}</p>
         </div>
 
@@ -43,9 +52,30 @@ export function AppHeader({
             signOutButton
           ) : (
             <>
-              <NavLink to="/alerts" className={navClass}>
+              <NavLink
+                to="/alerts"
+                className={navClass}
+                aria-label={readonly ? 'Alerts (analyst access required)' : undefined}
+              >
+                {readonly && <Icon name="lock" />}
                 Alerts
               </NavLink>
+
+              {session.user && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={(event) => openPalette(event.currentTarget)}
+                  aria-haspopup="dialog"
+                  aria-keyshortcuts="Meta+K Control+K"
+                >
+                  <Icon name="search" />
+                  Jump to…
+                  <kbd className={s['shortcut']} aria-hidden="true">
+                    {paletteShortcut()}
+                  </kbd>
+                </button>
+              )}
 
               <div className={s['header__user']}>
                 {session.user && (

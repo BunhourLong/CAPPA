@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MapPoint } from '../core/models';
@@ -25,7 +25,7 @@ const FULL = dashboardView({
       current_score: 1,
     })),
     alerts_per_hour: [
-      { hour: '2026-03-04T05:00:00Z', count: 0 },
+      { hour: '2026-03-04T01:00:00Z', count: 0 },
       { hour: '2026-03-04T06:00:00+02:00', count: 10 },
     ],
     hours_window: 24,
@@ -110,39 +110,162 @@ describe('DashboardPage', () => {
     const ips = screen.getByRole('heading', { name: 'Top IPs by alerts' }).parentElement!;
     expect(within(ips).getAllByRole('listitem')).toHaveLength(8);
 
-    const histogram = screen.getByRole('heading', { name: 'Alerts over time' }).parentElement!;
-    const bars = [...histogram.querySelectorAll<HTMLElement>('[title]')];
-    expect(bars.map((bar) => [bar.title, bar.style.height])).toEqual([
-      ['05:00 — 0 alert(s)', '4%'],
-      ['04:00 — 10 alert(s)', '100%'],
+    const histogram = screen.getByRole('heading', { name: 'Threat Pulse' }).closest('section')!;
+    const bars = [...histogram.querySelectorAll('svg rect')];
+    expect(
+      bars.map((bar) => [bar.querySelector('title')?.textContent, bar.getAttribute('height')]),
+    ).toEqual([
+      ['01:00 — 0 alert(s)', '0'],
+      ['04:00 — 10 alert(s)', '100'],
     ]);
-    expect(histogram).toHaveTextContent('05:0004:00');
+    expect(Number(bars[1]?.getAttribute('x')) - Number(bars[0]?.getAttribute('x'))).toBe(30);
+    expect(histogram).toHaveTextContent('01:0002:0004:00');
     expect(histogram).toHaveTextContent('10 alerts across 2 hour(s) · UTC');
 
-    const snapshot = screen.getByRole('heading', { name: 'Recent alert snapshot' }).parentElement!;
+    const snapshot = screen.getByRole('heading', { name: 'Verdict' }).closest('section')!;
     expect(within(snapshot).getByText('Blocked IPs').nextSibling).toHaveTextContent('1');
-    const states = screen.getByRole('heading', { name: 'Reputation states' }).parentElement!;
+    const states = screen.getByRole('heading', { name: 'Reputation Pipeline' }).closest('section')!;
     expect(within(states).getByText('Suspicious').nextSibling).toHaveTextContent('7');
     expect(within(states).getByText('Trusted').nextSibling).toHaveTextContent('0');
 
-    const offenders = screen.getByRole('heading', { name: 'Top offenders' }).closest('.card')!;
+    const offenders = screen.getByRole('heading', { name: 'Top offenders' }).closest('section')!;
     expect(offenders).toHaveTextContent('9.50');
     expect(offenders).toHaveTextContent('30s');
     expect(offenders).toHaveTextContent('No active reasons');
 
     const transitions = screen
-      .getByRole('heading', { name: 'Recent reputation transitions' })
-      .closest('.card')!;
+      .getByRole('heading', { name: 'Latest reputation transitions' })
+      .closest('section')!;
     expect(transitions).toHaveTextContent('2026-03-03 23:02:03');
     expect(transitions).toHaveTextContent('suspicious -> blocked');
     expect(transitions).toHaveTextContent('3.00 -> 9.50');
     expect(transitions).toHaveTextContent('score threshold');
+    expect(within(transitions).getByText('auto').className).toMatch(/tag/);
+    expect(
+      within(transitions).getByText('blocked').querySelector('[aria-hidden="true"]'),
+    ).not.toBeNull();
 
-    const countdowns = screen.getByRole('heading', {
-      name: 'Current block countdowns',
-    }).parentElement!;
+    const countdowns = screen
+      .getByRole('heading', {
+        name: 'Active Blocks',
+      })
+      .closest('section')!;
     expect(countdowns).toHaveTextContent('manual');
     expect(countdowns).toHaveTextContent('until analyst review');
+    expect(within(countdowns).getByText('Hold').className).toMatch(/tag/);
+  });
+
+  it('announces the UTC peak and exposes every hourly value to keyboard and screen-reader users', async () => {
+    vi.spyOn(siemApi, 'dashboard').mockResolvedValue(FULL);
+    vi.spyOn(siemApi, 'mapPoints').mockResolvedValue([]);
+    renderApp('/dashboard');
+    await flush();
+
+    expect(screen.getByText('Peak: 10 at 04:00 UTC')).toBeInTheDocument();
+    const chart = screen.getByRole('group', { name: /Threat Pulse/ });
+    chart.focus();
+    expect(chart).toHaveFocus();
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(chart).toHaveAttribute('aria-label', expect.stringContaining('01:00 UTC: 0 alerts'));
+    expect(screen.getByText('01:00 UTC: 0 alerts')).toBeInTheDocument();
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(chart).toHaveAttribute('aria-label', expect.stringContaining('04:00 UTC: 10 alerts'));
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+    expect(chart).toHaveAttribute('aria-label', expect.stringContaining('01:00 UTC: 0 alerts'));
+    fireEvent.pointerOver(chart.querySelectorAll('svg rect')[1]!);
+    expect(screen.getByText('04:00 UTC: 10 alerts')).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Hourly alert counts (UTC)' });
+    expect(table).toHaveClass('visually-hidden');
+    expect(within(table).getAllByRole('row')).toHaveLength(3);
+    expect(within(table).getByRole('row', { name: '04:00 10' })).toBeInTheDocument();
+  });
+
+  it('shows distinct UTC dates for the same hour across midnight', async () => {
+    vi.spyOn(siemApi, 'dashboard').mockResolvedValue({
+      ...FULL,
+      analytics: {
+        ...FULL.analytics,
+        alerts_per_hour: [
+          { hour: '2026-03-04T10:00:00Z', count: 40 },
+          { hour: '2026-03-03T10:00:00Z', count: 2 },
+        ],
+      },
+    });
+    vi.spyOn(siemApi, 'mapPoints').mockResolvedValue([]);
+    renderApp('/dashboard');
+    await flush();
+
+    expect(screen.getByText('Peak: 40 at 03-04 10:00 UTC')).toBeInTheDocument();
+    const table = within(screen.getByRole('table', { name: 'Hourly alert counts (UTC)' }));
+    expect(table.getByRole('row', { name: '03-03 10:00 2' })).toBeInTheDocument();
+    expect(table.getByRole('row', { name: '03-04 10:00 40' })).toBeInTheDocument();
+
+    const chart = screen.getByRole('group', { name: /Threat Pulse/ });
+    expect(within(chart).getByText('03-03 10:00')).toBeInTheDocument();
+    expect(within(chart).getByText('03-03 22:00')).toBeInTheDocument();
+    expect(within(chart).getByText('03-04 10:00')).toBeInTheDocument();
+    const [first, last] = chart.querySelectorAll('svg rect');
+    expect(first?.querySelector('title')).toHaveTextContent('03-03 10:00 — 2 alert(s)');
+    expect(last?.querySelector('title')).toHaveTextContent('03-04 10:00 — 40 alert(s)');
+
+    chart.focus();
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(screen.getByText('03-03 10:00 UTC: 2 alerts')).toBeInTheDocument();
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(screen.getByText('03-04 10:00 UTC: 40 alerts')).toBeInTheDocument();
+    fireEvent.pointerOver(first!);
+    expect(screen.getByText('03-03 10:00 UTC: 2 alerts')).toBeInTheDocument();
+  });
+
+  it('links IPs and verdict shortcuts and uses neutral state labels with dots', async () => {
+    vi.spyOn(siemApi, 'dashboard').mockResolvedValue(FULL);
+    vi.spyOn(siemApi, 'mapPoints').mockResolvedValue([]);
+    renderApp('/dashboard');
+    await flush();
+
+    for (const link of screen.getAllByRole('link', { name: '203.0.113.9' })) {
+      expect(link).toHaveAttribute('href', '/alerts?ip=203.0.113.9');
+    }
+    const verdict = screen.getByRole('region', { name: 'Verdict' });
+    expect(within(verdict).getByText('Malicious').nextSibling).toHaveTextContent('3');
+    expect(within(verdict).getByRole('link', { name: 'Open unresolved alerts' })).toHaveAttribute(
+      'href',
+      '/alerts?status=unresolved',
+    );
+    expect(within(verdict).getByRole('link', { name: 'Open blocked IP alerts' })).toHaveAttribute(
+      'href',
+      '/alerts?blocked_only=true',
+    );
+    const proportions = (section: HTMLElement) =>
+      [...section.querySelectorAll<HTMLElement>('[class*="segmented-bar"] > span')].map(
+        (segment) => segment.style.flexGrow,
+      );
+    expect(proportions(verdict)).toEqual(['3', '5', '4']);
+    const pipeline = screen.getByRole('region', { name: 'Reputation Pipeline' });
+    expect(proportions(pipeline)).toEqual(['7', '2']);
+    const state = within(pipeline).getByText('Blocked');
+    expect(state.nextSibling).toHaveTextContent('2');
+    expect(state.className).toMatch(/state-label/);
+    expect(state.querySelector('[aria-hidden="true"]')?.className).toMatch(/dot/);
+  });
+
+  it('renders a zero-only pulse without a false peak', async () => {
+    vi.spyOn(siemApi, 'dashboard').mockResolvedValue(
+      dashboardView({
+        analytics: {
+          ...dashboardView().analytics,
+          alerts_per_hour: [{ hour: '2026-03-04T01:00:00Z', count: 0 }],
+        },
+      }),
+    );
+    vi.spyOn(siemApi, 'mapPoints').mockResolvedValue([]);
+    renderApp('/dashboard');
+    await flush();
+
+    expect(screen.queryByText('Peak:', { exact: false })).toBeNull();
+    const chart = screen.getByRole('group', { name: /Threat Pulse/ });
+    expect(chart.querySelector('rect')).toHaveAttribute('height', '0');
+    expect(screen.getByRole('row', { name: '01:00 0' })).toBeInTheDocument();
   });
 
   it('shows empty states for an empty view', async () => {
