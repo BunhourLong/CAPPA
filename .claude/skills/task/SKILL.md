@@ -1,6 +1,6 @@
 ---
 name: task
-description: Orchestrate CyberSIEM tasks end to end through the locked mixed-model pipeline (plan/brief, write+tests, check/gates, review, fix, close, push), or plan a phase's backlog.
+description: Orchestrate CyberSIEM tasks end to end through the mixed-model pipeline (plan/brief, write+tests, check/gates, review, fix, close, push), or plan a phase's backlog.
 disable-model-invocation: true
 argument-hint: "[T-NNN | Pn | empty for the next task]"
 ---
@@ -11,28 +11,14 @@ Target: $ARGUMENTS
 - `T-NNN`: run that task.
 - `Pn`: plan that phase (last section), not a task.
 
-You orchestrate and decide. Workers do the work. Stay cheap: give workers short, self-contained briefs, and read their replies, not their transcripts. Follow `.claude/workflow-locked.md` and `.claude/run-task.md` verbatim.
+You orchestrate and decide. Workers do the work. Stay cheap: give workers short, self-contained briefs, and read their replies, not their transcripts. Follow `.claude/run-task.md` and `~/.agents/routing.md`.
 
 ## Pick the tier first
 - **High risk:** touches auth, sessions, enforcement, scoring, client IP, proxy config, request or log parsing, or audit. Runs in two halves (plan + `/goal` approval, then execute).
 - **Medium risk:** feature, API, engine, or database work outside the high-risk list.
 - **Low risk:** docs, config, tests of existing behaviour, small UI tweaks, Docker/CI chores, and mechanical refactors.
 
-**Active routing (TEMPORARY OpenCode Go override until Go resets ~2026-12-02; see `.claude/workflow-locked.md`):**
-
-| Step | Low risk | Medium risk | High risk |
-|---|---|---|---|
-| Orchestrate, plan, check, gates | `antigravity` / `gemini-4-neon` (`thinking_level: high`) | `antigravity` / `gemini-4-neon` (`thinking_level: high`) | `antigravity` / `gemini-4-neon` (`thinking_level: high`) |
-| Read-only search & research | **TEMP** `claudeAgent_2` / `claude-haiku-5-5` (`effort: high` if accepted) | same | same |
-| Write code, tests, fixes | **TEMP** `claudeAgent_2` / `claude-haiku-5-5` (`effort: high` if accepted) | `codex` / `gpt-6.2-sol` (`reasoningEffort: high`) | `antigravity` / `gemini-4-neon` (`thinking_level: high`) |
-| Run tests, scans, eval | `task brief -- check` | same | same |
-| Review (1 fresh-context reviewer) | **TEMP** `claudeAgent_2` / `claude-sonnet-5-5` (`effort: high`) | **TEMP** `claudeAgent_2` / `claude-sonnet-5-5` (`effort: high`) | `codex` / `gpt-6.2-sol` (`reasoningEffort: high`) |
-
-Dispatch, brief, isolation, review, mutation-check and Limit/pause rules live in `.claude/run-task.md` and `.claude/workflow-locked.md`:
-- Always use T3 `delegate_task`; never Claude native `Agent`, launcher scripts, CLI or API. Always set Codex `reasoningEffort: high` explicitly.
-- Writer and reviewer stay different models; one fresh-context reviewer per task.
-- Every Antigravity (`gemini-4-neon`) brief explicitly reminds the worker to follow ponytail `ultra`, read the matching `.claude/rules/` files (`python.md`, `frontend.md`, `infra.md`), and run any project graph/query tool or read matching gotchas files if present.
-- **Limit rule:** if a worker hits a ChatGPT Plus, Claude Pro or OpenCode Go usage limit, stage nothing new, record `Paused: <Plus|Claude|Go> limit`, the task id, what is finished and the brief path in `docs/STATE.md`, and stop. Never take over its work or switch model, provider or plan. (A search limit means the main session searches itself.)
+Models: read `~/.agents/routing.md` (the only routing table). Dispatch, brief, isolation, review, mutation-check, round-cap and Limit rules: `.claude/run-task.md`.
 
 ## Pipeline
 1. **Load.** Read the task file (`docs/tasks/T-NNN.md`). Search `docs/tasks/` for prior `## Learned` sections touching the same modules. If a `🔒` item is undecided, record it in `docs/STATE.md` and skip to the next unblocked task; stop if there's none. Don't guess a `🔒` decision.
