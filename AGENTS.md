@@ -37,7 +37,7 @@ Long-form plan: `plan.md`. Do NOT read it whole; read only the section a task ci
 - Session start: read `docs/STATE.md` (now, next task and why, pending decisions, risks). No other memory system: state lives there, decisions in `docs/adr/`, lessons in each task's "Learned".
 - Work comes from `docs/tasks/T-NNN.md`. `/delikit run-task` runs the next task, `/delikit run-task T-NNN` a named one, `/task P1` plans a phase. Stay in scope; list follow-ups instead of doing them.
 - Pipeline, for every code change (`.claude/run-task.md` has the details): risk tier (Low / Medium / High; high-risk runs two halves with `/goal` plan approval first) → single writer (code + tests + fixes) → main session diff check, gates, and mutation check → one fresh-context reviewer → fix from feedback (max 2 rounds) → close & push.
-- The main session orchestrates and decides; it delegates writer, reviewer and codebase search jobs through T3 `delegate_task` per `.claude/workflow-locked.md` and `.claude/run-task.md`.
+- The main session orchestrates and decides; it delegates writer, reviewer and codebase search jobs through T3 `delegate_task` per `~/.agents/routing.md` and `.claude/run-task.md`.
 - TDD: the smallest failing test is seen failing for the right reason, and the test writer then attacks the result. One worker writes the test and the code together, and the main session confirms the test fails without the code and reverts each new guard/branch to confirm a test goes red before trusting it. A bug fix starts with a test that reproduces it.
 - Every agent that writes or reviews code runs ponytail `ultra`: `.claude/settings.json` sets the level for Claude sessions; because Antigravity and Codex workers skip `.claude/settings.json` hooks and `.claude/rules/`, a Gemini (Antigravity) orchestrator loads the `ponytail` skill at `ultra` and every Antigravity/Codex delegate brief explicitly reminds the worker to follow ponytail `ultra`, read the matching `.claude/rules/` files (`python.md`, `frontend.md`, `infra.md`), and run any project graph/query tool or read matching gotchas files if present. It never overrides tests, validation, security or the invariants above.
 - Done = pipeline passed + acceptance checks met + `docs/STATE.md` updated + required CI green on the pushed branch.
@@ -46,31 +46,14 @@ Long-form plan: `plan.md`. Do NOT read it whole; read only the section a task ci
 - Personal skills to use, not copy: `security-audit` (auth, enforcement and proxy diffs), `concurrency-test` (blocklist and reputation races), `forge-skill` (writing a skill), `claude-api` (before any LLM feature).
 
 ## Model routing
-The user's locked routing is `.claude/workflow-locked.md` (do not reword, reorder, shorten or "improve" it). `.claude/run-task.md` holds the matching pipeline and TEMP override table. Previous orchestrator setups remain saved in git: tag `workflow-claude-orchestrator` (`de5bee4`, Claude Opus) and commit `b1f6b32` (Codex).
+`~/.agents/routing.md` is the only routing table; this project overrides no row. Read it before the first `delegate_task`. `.claude/run-task.md` holds the pipeline. The main orchestrator's model never writes or fixes code. Run tests, scans and eval with no model (`task brief`).
 
-**Active routing (TEMPORARY OpenCode Go override until the user says Go has reset ~2026-12-02):**
-
-| Job | Provider and model | Options |
-|---|---|---|
-| Main orchestrator (plan, briefs, diff check, gates, mutation checks, commits) | `antigravity` / `gemini-4-neon` | `thinking_level: high` on every task; never `xhigh` |
-| Implementation, tests, fixes of high-risk tasks | `antigravity` / `gemini-4-neon` | `thinking_level: high` |
-| Review of high-risk tasks | `codex` / `gpt-6.2-sol` | `reasoningEffort: high` |
-| Implementation, tests, fixes of medium tasks | `codex` / `gpt-6.2-sol` | `reasoningEffort: high` |
-| Implementation, tests, fixes of low tasks | **TEMP** `claudeAgent_2` / `claude-haiku-5-5` (standing: `opencode` / `opencode-go/deepseek-v4.1-flash`, `variant: max`) | `effort: high` if accepted |
-| Review of medium and low tasks | **TEMP** `claudeAgent_2` / `claude-sonnet-5-5` (standing: `opencode` / `opencode-go/glm-5.3-flash`, `variant: max`) | `effort: high` |
-| Read-only codebase search & basic research | **TEMP** `claudeAgent_2` / `claude-haiku-5-5` (standing: `opencode` / `opencode-go/deepseek-v4.1-flash` or `opencode-go/glm-5.3-flash`, `variant: max`) | `effort: high` if accepted |
-| Run tests, scans, eval | No model: `task brief` | same |
-
-Rules (verbatim from `.claude/workflow-locked.md` and `.claude/run-task.md`):
-- Workers start only through T3's native `delegate_task`, never through Claude native `Agent`, launcher scripts, CLI or API. Always set Codex `reasoningEffort: high` explicitly (T3 defaults to `low`).
-- Writer and reviewer must stay different models; one fresh-context reviewer per task.
-- Never use OpenCode models during this TEMPORARY override, never any Gemini model other than Gemini 4 Neon (and never `xhigh`), never GPT-6 Luna, GPT-6 Astra, GPT-6.2 Astra, GPT-6.1-*, or OpenCode free models.
-- **Limit / pause rule:** on any ChatGPT Plus or Claude Pro limit (or Go limit under standing routing), stage nothing new, record `Paused: <Plus|Claude|Go> limit`, the task id, what is finished and the brief path in `docs/STATE.md`, and stop. Never take over the worker's job or switch model, provider or plan. (A search limit means the main session searches itself.)
-- Never send a Claude subscription login through another tool, including OpenCode: Anthropic's terms forbid it. When OpenCode Go standing routing resumes, Go workers must use `isolation: "worktree"` so private untracked docs (`plan.md`, `docs/STATE.md`, `docs/tasks/`, `docs/security/`) stay local.
+- **Limit / pause rule:** on an unhandled usage limit (outside fallbacks explicitly authorized in `~/.agents/routing.md`), stage nothing new, record `Paused: <provider> limit`, the task id, what is finished and the brief path in `docs/STATE.md`, and stop. Never take over the worker's job or switch model, provider or plan. (A search limit means the main session searches itself.)
+- Use `isolation: "worktree"` for external/remote workers if private untracked docs (`plan.md`, `docs/STATE.md`, `docs/tasks/`, `docs/security/`) must stay local.
 
 ## Token economy
 - Scanners and tests before LLMs: anything a rule can catch becomes a rule, and the reviewer spends tokens only on what rules can't see. A passing test run costs no model tokens.
-- Keep the orchestrator context small: delegate codebase search (`claudeAgent_2` / `claude-haiku-5-5` TEMP), pass exact `path:line` ranges in briefs, and keep one fresh-context reviewer per task.
+- Keep the orchestrator context small: delegate codebase search per `~/.agents/routing.md`, pass exact `path:line` ranges in briefs, and keep one fresh-context reviewer per task.
 - Workers start with no history. Give each a short, self-contained brief and a capped reply. Each repair or review round is a new `delegate_task`; put the prior feedback in its brief.
 - Read with line ranges. `src/api/main.py` and `src/security_engine/repository.py` are large: grep first.
 - Don't open lockfiles, `*.mmdb`, `node_modules`, `dist`, `.angular`.
