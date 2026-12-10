@@ -45,6 +45,7 @@ describe('safeReturnUrl', () => {
     '/%5c/evil.example',
     '/%09/evil.example',
     '/%ZZ',
+    '/a\\b',
   ])('falls back to the dashboard for %j', (url) => {
     expect(safeReturnUrl(url)).toBe('/dashboard');
   });
@@ -67,6 +68,66 @@ describe('LoginPage', () => {
     expect(document.title).toBe('Cappa Login');
     expect(screen.getByLabelText('Username')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Password')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Username')).toHaveAccessibleDescription('Enter your username.');
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('Enter your password.');
+  });
+
+  it('names the product and what it guarantees', async () => {
+    renderApp('/login');
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Cappa' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByText('Every block keeps its reason and evidence')).toBeInTheDocument();
+    expect(screen.getByText('Every analyst action is audited')).toBeInTheDocument();
+  });
+
+  it('shows and hides the password without submitting the form', async () => {
+    const login = vi.spyOn(siemApi, 'login');
+    renderApp('/login');
+    await userEvent.type(await screen.findByLabelText('Username'), 'ana');
+    await userEvent.type(screen.getByLabelText('Password'), 'pw');
+    const toggle = screen.getByRole('button', { name: 'Show password' });
+    expect(toggle).toHaveAttribute('type', 'button');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    await userEvent.click(toggle);
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(toggle);
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(login).not.toHaveBeenCalled();
+  });
+
+  it('hides the password again when the form is submitted', async () => {
+    vi.spyOn(siemApi, 'login').mockReturnValue(new Promise(() => undefined));
+    renderApp('/login');
+    await userEvent.type(await screen.findByLabelText('Username'), 'ana');
+    await userEvent.type(screen.getByLabelText('Password'), 'pw');
+    await userEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password');
+    expect(screen.getByRole('button', { name: 'Show password' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeDisabled();
+  });
+
+  it('signs in once when the form is submitted twice in the same tick', async () => {
+    const login = vi.spyOn(siemApi, 'login').mockReturnValue(new Promise(() => undefined));
+    renderApp('/login');
+    await userEvent.type(await screen.findByLabelText('Username'), 'ana');
+    await userEvent.type(screen.getByLabelText('Password'), 'pw');
+    const form = screen.getByRole('button', { name: 'Sign in' }).closest('form')!;
+
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(login).toHaveBeenCalledTimes(1);
   });
 
   it('shows the API error, clears the password and re-enables the button', async () => {
@@ -149,6 +210,24 @@ describe('LoginPage', () => {
     expect(retry).toBeDisabled();
     await act(async () => retried());
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('hides the password and locks the reveal toggle while a sign-out retry is in flight', async () => {
+    signIn(user('analyst'));
+    vi.spyOn(siemApi, 'logout')
+      .mockRejectedValueOnce(new ApiError(503, 'Service unavailable'))
+      .mockReturnValue(new Promise(() => undefined));
+    renderApp('/alerts');
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await userEvent.type(await screen.findByLabelText('Password'), 'pw');
+    const toggle = screen.getByRole('button', { name: 'Show password' });
+    await userEvent.click(toggle);
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry sign out' }));
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toBeDisabled();
   });
 
   it('clears the sign-out warning once the user signs in again', async () => {
