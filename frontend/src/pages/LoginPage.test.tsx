@@ -70,6 +70,26 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText('Password')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Username')).toHaveAccessibleDescription('Enter your username.');
     expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('Enter your password.');
+    // Focus lands on the first invalid field so a screen reader reads its message.
+    expect(screen.getByLabelText('Username')).toHaveFocus();
+  });
+
+  it('focuses the password when only the password is missing', async () => {
+    const login = vi.spyOn(siemApi, 'login');
+    renderApp('/login');
+    await userEvent.type(await screen.findByLabelText('Username'), 'analyst');
+    // The message must already be associated when focus lands, or it is not announced.
+    const describedOnFocus: (string | null)[] = [];
+    screen.getByLabelText('Password').addEventListener('focus', (e) => {
+      describedOnFocus.push((e.target as HTMLElement).getAttribute('aria-describedby'));
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(login).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Username')).not.toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Password')).toHaveFocus();
+    expect(describedOnFocus).toEqual(['password-required']);
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('Enter your password.');
   });
 
   it('names the product and what it guarantees', async () => {

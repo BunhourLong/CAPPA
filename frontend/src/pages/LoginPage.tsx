@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { useSession } from '../core/session';
@@ -71,7 +72,9 @@ export default function LoginPage() {
     if (busyRef.current || session.signingOut) return;
     setShowPassword(false);
     if (!username || !password) {
-      setTouched({ username: true, password: true });
+      // Render the error links first so focusing the field announces its message.
+      flushSync(() => setTouched({ username: true, password: true }));
+      event.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
     busyRef.current = true;

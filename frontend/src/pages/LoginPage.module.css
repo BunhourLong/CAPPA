@@ -117,6 +117,11 @@
   padding-right: 2.75rem;
 }
 
+/* Edge's built-in reveal button duplicates ours and ignores the pending-sign-in lock. */
+.login__secret .login__input::-ms-reveal {
+  display: none;
+}
+
 .login__reveal {
   position: absolute;
   top: 50%;
