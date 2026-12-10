@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { useSession } from '../core/session';
 import { apiErrorMessage } from '../core/siem-api';
+import { CappaLogo } from '../shared/CappaLogo';
+import { Icon } from '../shared/Icons';
 import s from './LoginPage.module.css';
 
 const ORIGIN = 'http://cappa.invalid';
@@ -51,11 +54,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState({ username: false, password: false });
   const [error, setError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // Synchronous guard shared by sign-in and sign-out retry: state alone lags a same-tick double action.
   const busyRef = useRef(false);
   // `signingOut` lives in the session, so a remounted page still sees a pending retry.
   const busy = submitting || session.signingOut;
+  const usernameMissing = touched.username && !username;
+  const passwordMissing = touched.password && !password;
 
   useEffect(() => {
     document.title = 'Cappa Login';
@@ -64,8 +70,11 @@ export default function LoginPage() {
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (busyRef.current || session.signingOut) return;
+    setShowPassword(false);
     if (!username || !password) {
-      setTouched({ username: true, password: true });
+      // Render the error links first so focusing the field announces its message.
+      flushSync(() => setTouched({ username: true, password: true }));
+      event.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
     busyRef.current = true;
@@ -87,6 +96,7 @@ export default function LoginPage() {
   async function retrySignOut(): Promise<void> {
     if (busyRef.current || session.signingOut) return;
     busyRef.current = true;
+    setShowPassword(false);
     try {
       await session.logout();
     } finally {
@@ -96,13 +106,32 @@ export default function LoginPage() {
 
   return (
     <main className={s['login']}>
-      <div className={s['login__column']}>
-        <div className={s['login__heading']}>
-          <h1 className={s['login__brand']}>Cappa</h1>
-          <p className={s['login__lead']}>Sign in to continue</p>
-        </div>
+      <div className={s['login__grid']}>
+        <section className={s['login__identity']}>
+          <div className={s['login__brand']}>
+            <CappaLogo />
+            <h1>Cappa</h1>
+          </div>
+          <p className={s['login__lead']}>
+            Edge security in front of your site and API. Cappa reads NGINX traffic, scores each
+            source IP, and blocks the malicious ones.
+          </p>
+          <ul className={s['login__guarantees']}>
+            <li>
+              <Icon name="check" />
+              Every block keeps its reason and evidence
+            </li>
+            <li>
+              <Icon name="check" />
+              Every analyst action is audited
+            </li>
+          </ul>
+        </section>
 
-        <div className={`panel ${s['login__panel']}`}>
+        <section className={s['login__signin']} aria-labelledby="signin-heading">
+          <h2 id="signin-heading" className={s['login__title']}>
+            Sign in
+          </h2>
           {session.logoutError !== null && (
             <div className={`notice ${s['login__error']}`} role="alert">
               <p>Sign out may not have completed: {session.logoutError}</p>
@@ -132,28 +161,58 @@ export default function LoginPage() {
                 type="text"
                 className={s['login__input']}
                 autoComplete="username"
+                spellCheck={false}
                 required
-                aria-invalid={touched.username && !username}
+                aria-invalid={usernameMissing}
+                aria-describedby={usernameMissing ? 'username-required' : undefined}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 onBlur={() => setTouched((t) => ({ ...t, username: true }))}
               />
+              {usernameMissing && (
+                <p id="username-required" className={s['login__required']}>
+                  Enter your username.
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor="password" className={s['login__label']}>
                 Password
               </label>
-              <input
-                id="password"
-                type="password"
-                className={s['login__input']}
-                autoComplete="current-password"
-                required
-                aria-invalid={touched.password && !password}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onBlur={() => setTouched((t) => ({ ...t, password: true }))}
-              />
+              <div className={s['login__secret']}>
+                <input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  className={s['login__input']}
+                  autoComplete="current-password"
+                  // Shown text must never reach a spellchecker or autocorrect service.
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  required
+                  aria-invalid={passwordMissing}
+                  aria-describedby={passwordMissing ? 'password-required' : undefined}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+                />
+                {/* Constant label with aria-pressed: a flipping label would read "Hide password, pressed". */}
+                <button
+                  type="button"
+                  className={s['login__reveal']}
+                  aria-label="Show password"
+                  aria-pressed={showPassword}
+                  disabled={busy}
+                  onClick={() => setShowPassword((shown) => !shown)}
+                >
+                  <Icon name="eye" />
+                </button>
+              </div>
+              {passwordMissing && (
+                <p id="password-required" className={s['login__required']}>
+                  Enter your password.
+                </p>
+              )}
             </div>
             <button
               type="submit"
@@ -163,7 +222,10 @@ export default function LoginPage() {
               {submitting ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
-        </div>
+          <p className={s['login__footnote']}>
+            Accounts are created by a Cappa admin. There is no self sign-up.
+          </p>
+        </section>
       </div>
     </main>
   );

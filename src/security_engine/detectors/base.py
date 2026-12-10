@@ -41,6 +41,7 @@ _STATIC_EXTENSIONS = frozenset(
 _STATIC_ROOT_FILES = frozenset(
     {
         "/favicon.ico",
+        "/favicon.svg",
         "/robots.txt",
         "/sitemap.xml",
         "/manifest.webmanifest",

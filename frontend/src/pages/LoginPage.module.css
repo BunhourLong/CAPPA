@@ -3,33 +3,70 @@
   min-height: 100vh;
   align-items: center;
   justify-content: center;
-  padding: 1.5rem;
+  padding: 1.5rem 1rem;
 }
 
-.login__column {
+.login__grid {
+  display: grid;
   width: 100%;
-  max-width: 24rem;
+  max-width: 56rem;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--rule);
+  border-top: 2px solid var(--ink);
+  background: var(--band);
 }
 
-.login__heading {
-  margin-bottom: 2rem;
-  text-align: center;
+.login__identity,
+.login__signin {
+  padding: 2.5rem;
+}
+
+.login__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  border-right: 1px solid var(--rule);
 }
 
 .login__brand {
-  font-size: 1.25rem;
-  font-weight: 600;
-  letter-spacing: -0.025em;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.625rem;
+  line-height: 1.15;
+  font-weight: 750;
+  letter-spacing: -0.04em;
+}
+
+.login__brand h1 {
+  font: inherit;
 }
 
 .login__lead {
-  margin-top: 0.25rem;
-  font-size: 0.875rem;
-  color: var(--zinc-400);
+  max-width: 34ch;
+  color: var(--muted);
 }
 
-.login__panel {
-  padding: 1.5rem;
+.login__guarantees {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  border-top: 1px solid var(--rule);
+  padding-top: 1.25rem;
+  font-size: 0.875rem;
+}
+
+.login__guarantees li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.login__title {
+  margin-bottom: 1.25rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .login__error {
@@ -45,31 +82,100 @@
 .login__label {
   display: block;
   margin-bottom: 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--zinc-400);
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .login__input {
   width: 100%;
-  border: 1px solid var(--zinc-700);
-  border-radius: 0.25rem;
-  background: var(--zinc-900);
+  border: 1px solid var(--rule-control);
+  border-radius: var(--radius);
+  background: var(--paper);
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
-  color: var(--zinc-100);
-  outline: none;
 }
 
-.login__input:focus {
-  border-color: var(--zinc-500);
+.login__input:focus-visible {
+  border-color: var(--ink);
 }
 
 .login__input[aria-invalid='true'] {
-  border-color: var(--red-800);
+  border-color: var(--crit);
+}
+
+.login__required {
+  margin-top: 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--crit);
+}
+
+.login__secret {
+  position: relative;
+}
+
+.login__secret .login__input {
+  padding-right: 2.75rem;
+}
+
+/* Edge's built-in reveal button duplicates ours and ignores the pending-sign-in lock. */
+.login__secret .login__input::-ms-reveal {
+  display: none;
+}
+
+.login__reveal {
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(-50%);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.login__reveal:hover:not(:disabled),
+.login__reveal[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.login__reveal:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.login__reveal[aria-pressed='true'] {
+  border-color: var(--ink);
+  background: var(--inset);
 }
 
 .login__submit {
   width: 100%;
-  border-radius: 0.25rem;
+}
+
+.login__footnote {
+  margin-top: 1rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+@media (max-width: 767px) {
+  .login__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .login__identity,
+  .login__signin {
+    padding: 1.5rem;
+  }
+
+  .login__identity {
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+  }
 }
