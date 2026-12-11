@@ -92,6 +92,29 @@ describe('LoginPage', () => {
     expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('Enter your password.');
   });
 
+  it.each([
+    ['Username', 'Password', 'Enter your username.'],
+    ['Password', 'Username', 'Enter your password.'],
+  ])(
+    'announces the %s message on every Enter in the focused empty field',
+    async (empty, filled, message) => {
+      const login = vi.spyOn(siemApi, 'login');
+      renderApp('/login');
+      await userEvent.type(await screen.findByLabelText(filled), 'x');
+      await userEvent.click(screen.getByLabelText(empty));
+      await userEvent.keyboard('{Enter}');
+
+      // Focus does not move, so only a freshly inserted alert gets the message announced.
+      const first = screen.getByRole('alert');
+      expect(first).toHaveTextContent(message);
+      expect(screen.getByLabelText(empty)).toHaveFocus();
+      await userEvent.keyboard('{Enter}');
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+      expect(screen.getByRole('alert')).not.toBe(first);
+      expect(login).not.toHaveBeenCalled();
+    },
+  );
+
   it('names the product and what it guarantees', async () => {
     renderApp('/login');
 

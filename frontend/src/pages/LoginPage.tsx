@@ -53,6 +53,8 @@ export default function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState({ username: false, password: false });
+  // Bumped per empty submit to re-insert the alerts: an unchanged alert is not read again.
+  const [emptySubmits, setEmptySubmits] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -73,7 +75,10 @@ export default function LoginPage() {
     setShowPassword(false);
     if (!username || !password) {
       // Render the error links first so focusing the field announces its message.
-      flushSync(() => setTouched({ username: true, password: true }));
+      flushSync(() => {
+        setTouched({ username: true, password: true });
+        setEmptySubmits((n) => n + 1);
+      });
       event.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
@@ -170,7 +175,12 @@ export default function LoginPage() {
                 onBlur={() => setTouched((t) => ({ ...t, username: true }))}
               />
               {usernameMissing && (
-                <p id="username-required" className={s['login__required']}>
+                <p
+                  key={emptySubmits}
+                  id="username-required"
+                  className={s['login__required']}
+                  role="alert"
+                >
                   Enter your username.
                 </p>
               )}
@@ -209,7 +219,12 @@ export default function LoginPage() {
                 </button>
               </div>
               {passwordMissing && (
-                <p id="password-required" className={s['login__required']}>
+                <p
+                  key={emptySubmits}
+                  id="password-required"
+                  className={s['login__required']}
+                  role="alert"
+                >
                   Enter your password.
                 </p>
               )}
