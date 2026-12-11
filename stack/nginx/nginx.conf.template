@@ -36,9 +36,14 @@ ${SET_REAL_IP_FROM}
         # IP blocklist managed by Cappa security engine (hot-reloaded).
         include /etc/nginx/dynamic/blocklist.conf;
 
+        # try_files runs after access checks. /. cannot match a regular file.
         # ── /siem → Cappa (FastAPI) ─────────────────────────────────────────
         # Bare /siem redirects to login so bookmarked URLs work.
         location = /siem {
+            try_files /. @siem_redirect;
+        }
+
+        location @siem_redirect {
             return 301 /siem/login;
         }
 
@@ -74,6 +79,10 @@ ${SET_REAL_IP_FROM}
 
         # ── /admin → Express admin panel ────────────────────────────────────
         location = /admin {
+            try_files /. @admin_redirect;
+        }
+
+        location @admin_redirect {
             return 301 /admin/;
         }
 
@@ -110,6 +119,10 @@ ${SET_REAL_IP_FROM}
 
         # ── Health check ─────────────────────────────────────────────────────
         location = /health {
+            try_files /. @health_response;
+        }
+
+        location @health_response {
             add_header Content-Type text/plain;
             return 200 'ok';
         }
