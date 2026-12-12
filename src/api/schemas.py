@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 
 class AlertResponse(BaseModel):
@@ -136,6 +136,7 @@ class BlockIPRequest(BaseModel):
     ip: str
     endpoint: str = "/"
     reason: str = "Manual block requested by analyst"
+    override_protected: StrictBool = False
 
 
 class IPControlRequest(BaseModel):
@@ -153,6 +154,7 @@ class IPControlRequest(BaseModel):
     ]
     reason: str | None = None
     duration_seconds: int | None = None
+    override_protected: StrictBool = False
 
 
 class AlertTypeCount(BaseModel):
@@ -237,12 +239,14 @@ class DashboardViewResponse(BaseModel):
     blocked_ips: list[BlockedIPResponse] = Field(default_factory=list)
     top_offenders: list[BlockedIPResponse] = Field(default_factory=list)
     recent_transitions: list[ReputationTransitionResponse] = Field(default_factory=list)
+    enforcement_mode: Literal["observe", "enforce"]
 
 
 class AlertsViewResponse(BaseModel):
     alerts: list[AlertResponse] = Field(default_factory=list)
     alert_types: list[str] = Field(default_factory=list)
     blocked_ip_count: int = 0
+    enforcement_mode: Literal["observe", "enforce"]
 
 
 class DeleteAlertsResponse(BaseModel):

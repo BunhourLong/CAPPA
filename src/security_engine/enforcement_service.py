@@ -15,6 +15,7 @@ from src.security_engine.enforcement import (
     build_record_from_row,
     ensure_utc,
     evaluate_ip_reputation,
+    is_protected_ip,
     utc_now,
 )
 from src.security_engine.repository import SecurityRepository
@@ -22,6 +23,10 @@ from src.security_engine.repository import SecurityRepository
 
 def _log(message: str) -> None:
     print(f"[security_engine] {message}", flush=True)
+
+
+class ProtectedRangeError(ValueError):
+    """Manual block of a protected IP without an explicit override."""
 
 
 class EnforcementService:
@@ -224,7 +229,17 @@ class EnforcementService:
 
     def sync_blocklist(self) -> None:
         with self.repository.blocklist_sync_transaction() as conn:
-            blocked_ips = [record["ip"] for record in self.repository.list_blocked_ips(conn=conn)]
+            # Manual blocks always reach NGINX. Automatic ones only in enforce mode and outside protected
+            # ranges; the range check also covers rows written before the range was configured.
+            blocked_ips = [
+                record["ip"]
+                for record in self.repository.list_blocked_ips(conn=conn)
+                if record["manual_blocked"]
+                or (
+                    self.config.enforcement_mode == "enforce"
+                    and not is_protected_ip(record["ip"], self.config.protected_networks)
+                )
+            ]
             self.blocklist_manager.write_blocklist(blocked_ips)
 
     def update_alert_status(self, alert_id: int, status: str) -> dict | None:
@@ -245,7 +260,15 @@ class EnforcementService:
         self.sync_blocklist()
         return self.repository.get_alert(alert_id)
 
-    def _apply_override(self, ip: str, *, trigger_reason: str, now: datetime | None = None, **override_fields) -> dict:
+    def _apply_override(
+        self,
+        ip: str,
+        *,
+        trigger_reason: str,
+        now: datetime | None = None,
+        audit: dict[str, str | None] | None = None,
+        **override_fields,
+    ) -> dict:
         """Apply an analyst override and re-score the IP under the per-IP advisory lock."""
         with self.repository.ip_transaction(ip) as conn:
             self.repository.set_ip_override_fields(ip, conn=conn, **override_fields)
@@ -256,13 +279,25 @@ class EnforcementService:
                 now=now,
                 conn=conn,
             )
+            if audit is not None:
+                self.repository.insert_audit_event(conn, target=ip, **audit)
         self.sync_blocklist()
         return record
 
-    def manual_block_ip(self, ip: str, reason: str | None = None) -> dict:
+    def manual_block_ip(
+        self,
+        ip: str,
+        reason: str | None = None,
+        *,
+        override_protected: bool = False,
+        audit: dict[str, str | None] | None = None,
+    ) -> dict:
+        if not override_protected and is_protected_ip(ip, self.config.protected_networks):
+            raise ProtectedRangeError("protected_range")
         return self._apply_override(
             ip,
             trigger_reason="manual_block_requested",
+            audit=audit,
             whitelist=False,
             analyst_override="manual_block",
             blocked_until=None,

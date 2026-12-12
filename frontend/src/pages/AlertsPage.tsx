@@ -14,7 +14,9 @@ import { useLocation, useSearchParams } from 'react-router';
 import {
   confidenceLevel,
   describeAttack,
+  blockedLabel,
   isBlocked,
+  isEnforced,
   isSuppressed,
   isTrusted,
   metadataEntries,
@@ -29,7 +31,14 @@ import {
   humanize,
   joinPresent,
 } from '../core/format';
-import type { Alert, AlertFilters, AlertStatus, AlertsView, IpControlAction } from '../core/models';
+import type {
+  Alert,
+  AlertFilters,
+  AlertStatus,
+  AlertsView,
+  EnforcementMode,
+  IpControlAction,
+} from '../core/models';
 import { useSession } from '../core/session';
 import { alertIpPath, isEditableTarget, paletteShortcut } from '../core/shortcuts';
 import { ApiError, apiErrorMessage, siemApi } from '../core/siem-api';
@@ -93,12 +102,14 @@ function filtersToQuery(filters: AlertFilters): URLSearchParams {
   return params;
 }
 
-function toRow(alert: Alert) {
-  const blocked = isBlocked(alert);
-  const rawState = blocked
+function toRow(alert: Alert, mode: EnforcementMode) {
+  const decision = isBlocked(alert);
+  const blocked = decision && isEnforced(alert, mode);
+  const rawState = decision
     ? 'blocked'
     : alert.current_state || alert.reputation_status || 'unknown';
-  const stateStep = REPUTATION_STEPS.find((step) => step.state === rawState) ?? REPUTATION_STEPS[1];
+  const step = REPUTATION_STEPS.find((entry) => entry.state === rawState) ?? REPUTATION_STEPS[1];
+  const stateStep = decision ? { ...step, label: blockedLabel(alert, mode) } : step;
   return {
     alert,
     stateStep,
@@ -109,8 +120,10 @@ function toRow(alert: Alert) {
     location: joinPresent([alert.city, alert.subdivision, alert.country]),
     nonPublicScope: alert.ip_scope && alert.ip_scope !== 'public' ? alert.ip_scope : null,
     enforcement:
-      stateStep.state + (alert.blocked_reason ? ` (${humanize(alert.blocked_reason)})` : ''),
-    enforcementWindow: enforcementWindow(alert, 'blocked ') ?? 'no active timer',
+      stateStep.label.toLowerCase() +
+      (alert.blocked_reason ? ` (${humanize(alert.blocked_reason)})` : ''),
+    enforcementWindow:
+      enforcementWindow(alert, blocked ? 'blocked ' : 'would block ') ?? 'no active timer',
     analystControls: alert.whitelist ? 'whitelisted' : alert.analyst_override || 'none',
     blocked,
     trusted: isTrusted(alert),
@@ -323,7 +336,10 @@ export default function AlertsPage() {
 
   const loadFailed = failedEpoch === filterEpoch;
   const currentView = loadedEpoch === filterEpoch ? view : null;
-  const rows = useMemo(() => (currentView?.alerts ?? []).map(toRow), [currentView]);
+  const rows = useMemo(
+    () => currentView?.alerts.map((item) => toRow(item, currentView.enforcement_mode)) ?? [],
+    [currentView],
+  );
   const selectedRow = useMemo(
     () => rows.find((row) => row.alert.id === selectedId) ?? rows[0] ?? null,
     [rows, selectedId],
@@ -763,6 +779,31 @@ export default function AlertsPage() {
   const selectedAlertBusy = selectedAlert ? busy.has(`alert:${selectedAlert.id}`) : false;
   const selectedIpBusy = selectedAlert ? busy.has(`ip:${selectedAlert.ip}`) : false;
 
+  /** A protected-range 409 becomes a second inline confirmation that sends the override. */
+  async function blockOrConfirmOverride(target: Alert, trigger: HTMLElement): Promise<unknown> {
+    try {
+      return await siemApi.blockIp(target.ip, target.endpoint);
+    } catch (error) {
+      if (!(
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.detail === 'protected_range'
+      )) {
+        throw error;
+      }
+      setPendingConfirm({
+        scope: 'ip',
+        busyKey: `ip:${target.ip}`,
+        stateKey: selectedEnforcementKey,
+        prompt: `${target.ip} is in a protected range (loopback, proxy or operator network). Block it anyway?`,
+        tone: 'danger',
+        trigger,
+        execute: () => siemApi.blockIp(target.ip, target.endpoint, undefined, true),
+      });
+      return undefined;
+    }
+  }
+
   function requestIpControl(
     targetAlert: Alert,
     action: IpControlAction,
@@ -791,7 +832,11 @@ export default function AlertsPage() {
             <div className={s['ledger__title-group']}>
               <h2 className={s['ledger__title']}>Alerts</h2>
               <p className={s['ledger__live']}>
-                {view?.blocked_ip_count ?? 0} blocked IPs — live, refreshes every 5s
+                {view?.blocked_ip_count ?? 0}{' '}
+                {view?.enforcement_mode === 'observe'
+                  ? 'block decisions (observe mode)'
+                  : 'blocked IPs'}{' '}
+                — live, refreshes every 5s
               </p>
             </div>
             {session.isAdmin && (
@@ -891,7 +936,7 @@ export default function AlertsPage() {
                 aria-pressed={filters.blockedOnly}
                 onClick={() => applyFilters({ blockedOnly: !filters.blockedOnly })}
               >
-                Blocked only
+                {view?.enforcement_mode === 'observe' ? 'Block decisions only' : 'Blocked only'}
               </button>
             </div>
 
@@ -1150,7 +1195,9 @@ export default function AlertsPage() {
                           className={cx(s['stepper__step'], active && s['stepper__step--active'])}
                           aria-current={active ? 'step' : undefined}
                         >
-                          <DotLabel color={step.color}>{step.label}</DotLabel>
+                          <DotLabel color={step.color}>
+                            {active ? selectedRow.stateStep.label : step.label}
+                          </DotLabel>
                         </li>
                       );
                     })}
@@ -1260,18 +1307,18 @@ export default function AlertsPage() {
                         type="button"
                         className={cx('btn btn--sm btn--danger', selectedIpBusy && 'btn--busy')}
                         disabled={selectedIpBusy}
-                        onClick={(event) =>
+                        onClick={(event) => {
+                          const trigger = event.currentTarget;
                           setPendingConfirm({
                             scope: 'ip',
                             busyKey: `ip:${selectedAlert.ip}`,
                             stateKey: selectedEnforcementKey,
                             prompt: `Manually block ${selectedAlert.ip}?`,
                             tone: 'danger',
-                            trigger: event.currentTarget,
-                            execute: () =>
-                              siemApi.blockIp(selectedAlert.ip, selectedAlert.endpoint),
-                          })
-                        }
+                            trigger,
+                            execute: () => blockOrConfirmOverride(selectedAlert, trigger),
+                          });
+                        }}
                       >
                         Manual block IP
                       </button>

@@ -66,6 +66,17 @@ describe('siemApi', () => {
         { ip: '203.0.113.7', endpoint: '/login', reason: 'Manual block requested by analyst' },
       ],
       [
+        () => siemApi.blockIp('127.0.0.1', '/login', undefined, true),
+        'POST',
+        '/api/blocked-ips',
+        {
+          ip: '127.0.0.1',
+          endpoint: '/login',
+          reason: 'Manual block requested by analyst',
+          override_protected: true,
+        },
+      ],
+      [
         () => siemApi.releaseIp('2001:db8::1/64'),
         'DELETE',
         '/api/blocked-ips/2001%3Adb8%3A%3A1%2F64',

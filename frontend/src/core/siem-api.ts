@@ -155,10 +155,15 @@ export const siemApi = {
   setAlertStatus: (alertId: number, status: AlertStatus, signal?: AbortSignal) =>
     request<Alert>(`api/alerts/${alertId}/status`, { method: 'POST', body: { status }, signal }),
 
-  blockIp: (ip: string, endpoint: string, signal?: AbortSignal) =>
+  blockIp: (ip: string, endpoint: string, signal?: AbortSignal, overrideProtected = false) =>
     request<BlockedIp>('api/blocked-ips', {
       method: 'POST',
-      body: { ip, endpoint, reason: 'Manual block requested by analyst' },
+      body: {
+        ip,
+        endpoint,
+        reason: 'Manual block requested by analyst',
+        override_protected: overrideProtected || undefined,
+      },
       signal,
     }),
 

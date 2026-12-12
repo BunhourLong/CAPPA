@@ -508,7 +508,7 @@ def test_tail_config_env_rejects_invalid_before_init(monkeypatch, var, bad):
 def test_health_endpoint_remains_intact(api_client):
     resp = api_client.get("/health")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ok"}
+    assert resp.json() == {"status": "ok", "enforcement_mode": "observe"}
 
 
 def test_ready_200_and_never_leaks_samples_or_paths(api_client, fake_repository, monkeypatch):

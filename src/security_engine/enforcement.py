@@ -6,6 +6,7 @@ import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
@@ -138,6 +139,45 @@ def positive_float_env(name: str, default: float) -> float:
     return value
 
 
+ENFORCEMENT_MODES = ("observe", "enforce")
+# Loopback is always protected: blocking it locks the host's own health checks and operators out.
+ALWAYS_PROTECTED_CIDRS = ("127.0.0.0/8", "::1/128")
+
+
+def enforcement_mode_env() -> str:
+    """ENFORCEMENT_MODE: unset means observe; anything but observe/enforce fails startup."""
+    mode = os.getenv("ENFORCEMENT_MODE", "observe").strip().lower()
+    if mode not in ENFORCEMENT_MODES:
+        raise ValueError(f"ENFORCEMENT_MODE must be one of {ENFORCEMENT_MODES}, got {mode!r}")
+    return mode
+
+
+def protected_networks_env() -> tuple[IPv4Network | IPv6Network, ...]:
+    """Loopback + TRUSTED_PROXY_CIDRS + PROTECTED_CIDRS; any invalid CIDR fails startup."""
+    networks = []
+    for name in ("TRUSTED_PROXY_CIDRS", "PROTECTED_CIDRS"):
+        for raw in os.getenv(name, "").split(","):
+            if not raw.strip():
+                continue
+            try:
+                network = ip_network(raw.strip(), strict=False)  # allow host bits as NGINX does
+            except ValueError as exc:
+                raise ValueError(f"{name} has an invalid CIDR: {raw.strip()!r}") from exc
+            if isinstance(network, IPv6Network) and network.network_address.ipv4_mapped is not None:
+                network = IPv4Network((network.network_address.ipv4_mapped, network.prefixlen - 96))
+            networks.append(network)
+    return (*(ip_network(cidr) for cidr in ALWAYS_PROTECTED_CIDRS), *networks)
+
+
+def is_protected_ip(ip: str, networks: Sequence[IPv4Network | IPv6Network]) -> bool:
+    try:
+        address = ip_address(ip)
+    except ValueError:
+        return False  # not an IP at all: nothing to protect, and scoring must not crash on log text
+    address = getattr(address, "ipv4_mapped", None) or address  # ::ffff:a.b.c.d is a.b.c.d
+    return any(address in network for network in networks)
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -216,6 +256,8 @@ class ReputationConfig:
     auto_decay_enabled: bool = field(
         default_factory=lambda: _parse_bool(os.getenv("REPUTATION_AUTO_DECAY_ENABLED"), True)
     )
+    enforcement_mode: str = field(default_factory=enforcement_mode_env)
+    protected_networks: tuple[IPv4Network | IPv6Network, ...] = field(default_factory=protected_networks_env)
 
     def __post_init__(self) -> None:
         for state in REPUTATION_STATES:
@@ -623,6 +665,18 @@ def evaluate_ip_reputation(
         blocked_reason = None
         if raw_state != "trusted":
             reasons.append(f"score_state_{raw_state}")
+
+    if (
+        current_state == "blocked"
+        and analyst_override != "manual_block"
+        and is_protected_ip(ip, config.protected_networks)
+    ):
+        # Auto-blocking a protected range (loopback, proxies, operators) would lock them out.
+        current_state = "throttled"
+        blocked_until = None
+        blocked_reason = None
+        alert_hold_active = False
+        reasons.append("protected_range")
 
     if malicious_alert_count > 0:
         reasons.append("active_malicious_alerts")

@@ -1,4 +1,4 @@
-import type { Alert } from './models';
+import type { Alert, EnforcementMode } from './models';
 
 const ATTACK_DESCRIPTIONS: Record<string, string> = {
   payload_sqli: 'Possible SQL Injection attempt using malicious query manipulation.',
@@ -79,6 +79,15 @@ export function pendingReviewCount(alert: Alert): number {
 
 export function isBlocked(alert: Alert): boolean {
   return alert.manual_blocked || alert.current_state === 'blocked';
+}
+
+/** Observe mode records automatic blocks without writing `deny`; manual blocks always reach NGINX. */
+export function isEnforced(row: { manual_blocked: boolean }, mode: EnforcementMode): boolean {
+  return mode === 'enforce' || row.manual_blocked;
+}
+
+export function blockedLabel(row: { manual_blocked: boolean }, mode: EnforcementMode): string {
+  return isEnforced(row, mode) ? 'Blocked' : 'Would block';
 }
 
 export function isTrusted(alert: Alert): boolean {

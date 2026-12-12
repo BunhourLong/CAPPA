@@ -161,6 +161,8 @@ Open `http://localhost/siem/login` and sign in with `SIEM_ADMIN_USERNAME` and `S
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `cybersiem`, `cybersiem`, `change_me` | PostgreSQL credentials; change the password |
 | `DATABASE_URL` | `postgresql://cybersiem:change_me@postgres:5432/cybersiem` | Must match the `POSTGRES_*` settings |
 | `TRUSTED_PROXY_CIDRS` | empty | Comma-separated CIDRs of load balancers in front of NGINX; no wider than /8 (IPv4) or /32 (IPv6) |
+| `ENFORCEMENT_MODE` | `observe` | `observe` records "would block" without writing `deny` (manual blocks still apply); `enforce` also writes automatic blocks. Any other value fails startup |
+| `PROTECTED_CIDRS` | empty | Comma-separated CIDRs never auto-blocked, on top of loopback, `TRUSTED_PROXY_CIDRS` and the compose subnet; manual blocks in these ranges return HTTP 409 until confirmed with JSON `"override_protected": true` |
 | `GEOIP_DB_PATH`, `GEOIP_ASN_DB_PATH` | `/data/GeoLite2-City.mmdb`, `/data/GeoLite2-ASN.mmdb` | Container paths to the MaxMind databases |
 | `RATE_ABUSE_THRESHOLD`, `RATE_ABUSE_WINDOW_SECONDS` | `30`, `60` | Dynamic requests per IP per window before a `rate_abuse` alert. Successful static assets do not count |
 | `SESSION_SECURE` | `false` | Set to `true` only after HTTPS is configured |

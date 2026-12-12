@@ -2,6 +2,7 @@
 
 export type Role = 'readonly' | 'analyst' | 'admin';
 export type AlertStatus = 'unresolved' | 'safe' | 'malicious';
+export type EnforcementMode = 'observe' | 'enforce';
 export type IpControlAction =
   'force_unblock' | 'trust' | 'clear_trust' | 'suppress_auto_block' | 'clear_override';
 
@@ -108,12 +109,14 @@ export interface DashboardView {
   blocked_ips: BlockedIp[];
   top_offenders: BlockedIp[];
   recent_transitions: ReputationTransition[];
+  enforcement_mode: EnforcementMode;
 }
 
 export interface AlertsView {
   alerts: Alert[];
   alert_types: string[];
   blocked_ip_count: number;
+  enforcement_mode: EnforcementMode;
 }
 
 export interface AlertFilters {

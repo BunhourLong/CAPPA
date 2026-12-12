@@ -66,6 +66,7 @@ export function alertsView(alerts: Alert[] = [alert()], overrides: Partial<Alert
     alerts,
     alert_types: ['brute_force', 'payload_sqli'],
     blocked_ip_count: 2,
+    enforcement_mode: 'enforce' as const,
     ...overrides,
   };
 }
@@ -84,6 +85,7 @@ export function dashboardView(overrides: Partial<DashboardView> = {}): Dashboard
     blocked_ips: [],
     top_offenders: [],
     recent_transitions: [],
+    enforcement_mode: 'enforce',
     ...overrides,
   };
 }

@@ -859,6 +859,61 @@ describe('AlertsPage', () => {
     expect(workspace).toHaveAttribute('data-mobile-view', 'queue');
   });
 
+  it('labels automatic blocks "Would block" in observe mode but manual blocks "Blocked"', async () => {
+    mockAlerts(
+      alertsView(
+        [
+          alert({ id: 1, ip: '198.51.100.1', current_state: 'blocked', manual_blocked: false }),
+          alert({ id: 2, ip: '198.51.100.2', current_state: 'blocked', manual_blocked: true }),
+        ],
+        { enforcement_mode: 'observe' },
+      ),
+    );
+    await open();
+
+    const sheet = within(getSheet());
+    expect(getSheet().querySelector('[aria-current="step"]')).toHaveTextContent('Would block');
+    expect(sheet.getByText('IP enforcement').nextElementSibling).toHaveTextContent('would block');
+    expect(sheet.queryByRole('button', { name: 'Release block' })).toBeNull();
+    const block = vi.spyOn(siemApi, 'blockIp').mockResolvedValue({} as never);
+    const ui = setup();
+    await ui.click(sheet.getByRole('button', { name: 'Manual block IP' }));
+    await ui.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(block).toHaveBeenCalledWith('198.51.100.1', '/login');
+    expect(
+      within(within(getQueue()).getByRole('button', { name: /#1/ })).getByText('Would block'),
+    ).toBeInTheDocument();
+    expect(
+      within(within(getQueue()).getByRole('button', { name: /#2/ })).getByText('Blocked'),
+    ).toBeInTheDocument();
+  });
+
+  it('asks a second inline confirmation before overriding a protected-range block', async () => {
+    mockAlerts(alertsView([alert({ id: 1, ip: '127.0.0.1', manual_blocked: false })]));
+    const windowConfirm = vi.spyOn(window, 'confirm');
+    const block = vi
+      .spyOn(siemApi, 'blockIp')
+      .mockRejectedValueOnce(new ApiError(409, 'protected_range'))
+      .mockResolvedValueOnce({} as never);
+    await open();
+    const ui = setup();
+
+    await ui.click(within(getSheet()).getByRole('button', { name: 'Manual block IP' }));
+    await ui.click(screen.getByRole('button', { name: 'Confirm' }));
+    await flush();
+    expect(block).toHaveBeenCalledWith('127.0.0.1', '/login');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectDescribed(
+      '127.0.0.1 is in a protected range (loopback, proxy or operator network). Block it anyway?',
+    );
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+
+    await ui.click(screen.getByRole('button', { name: 'Confirm' }));
+    await flush();
+    expect(block).toHaveBeenLastCalledWith('127.0.0.1', '/login', undefined, true);
+    expect(windowConfirm).not.toHaveBeenCalled();
+  });
+
   it('shows a dismissible error for failed actions but leaves 401/403 to the redirects', async () => {
     mockAlerts();
     const setStatus = vi

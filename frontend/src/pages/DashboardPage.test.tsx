@@ -155,6 +155,28 @@ describe('DashboardPage', () => {
     expect(within(countdowns).getByText('Hold').className).toMatch(/tag/);
   });
 
+  it('labels automatic blocks "Would block" in observe mode and shows the mode', async () => {
+    const [manual] = FULL.blocked_ips;
+    vi.spyOn(siemApi, 'dashboard').mockResolvedValue({
+      ...FULL,
+      enforcement_mode: 'observe',
+      blocked_ips: [manual!, { ...manual!, ip: '198.51.100.0', manual_blocked: false }],
+    });
+    vi.spyOn(siemApi, 'mapPoints').mockResolvedValue([]);
+    renderApp('/dashboard');
+    await flush();
+
+    const blocks = screen.getByRole('heading', { name: 'Block decisions' }).closest('section')!;
+    expect(blocks).toHaveTextContent('Observe mode');
+    const [manualRow, autoRow] = within(blocks).getAllByRole('listitem');
+    expect(manualRow).toHaveTextContent('Blocked');
+    expect(manualRow).not.toHaveTextContent('Would block');
+    expect(autoRow).toHaveTextContent('Would block');
+    expect(screen.getByText('Blocked IPs').nextSibling).toHaveTextContent('1');
+    const top = screen.getByRole('heading', { name: 'Top IPs by alerts' }).closest('section')!;
+    expect(within(top).getAllByRole('listitem')[0]).toHaveTextContent('Would block');
+  });
+
   it('announces the UTC peak and exposes every hourly value to keyboard and screen-reader users', async () => {
     vi.spyOn(siemApi, 'dashboard').mockResolvedValue(FULL);
     vi.spyOn(siemApi, 'mapPoints').mockResolvedValue([]);

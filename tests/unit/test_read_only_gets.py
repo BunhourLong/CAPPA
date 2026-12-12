@@ -92,6 +92,7 @@ def test_get_routes_write_nothing(api_client, fake_repository, monkeypatch, tmp_
     api_client.cookies.set("siem_session", create_session_cookie(1, os.environ["SESSION_SECRET"]))
 
     enforcement = create_autospec(EnforcementService, instance=True)
+    enforcement.config = main.enforcement_service.config  # plain data the views read, not an action
     monkeypatch.setattr(main, "enforcement_service", enforcement)
 
     problems = []

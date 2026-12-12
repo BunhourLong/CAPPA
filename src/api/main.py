@@ -54,7 +54,7 @@ from src.api.schemas import (
 from src.core.geo import describe_ip_scope, lookup_ip_location
 from src.core.http_models import DetectionAlert, HTTPLogEvent
 from src.security_engine.enforcement import ensure_utc, positive_float_env, utc_now
-from src.security_engine.enforcement_service import EnforcementService
+from src.security_engine.enforcement_service import EnforcementService, ProtectedRangeError
 from src.security_engine.engine import SecurityEngine
 from src.security_engine.intelligence import ASNResolver
 from src.security_engine.repository import SecurityRepository
@@ -650,7 +650,7 @@ def root(request: Request):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "enforcement_mode": enforcement_service.config.enforcement_mode}
 
 
 @app.get("/ready")
@@ -787,6 +787,7 @@ def dashboard_view(request: Request, limit: Limit = DEFAULT_ALERT_LIMIT):
         blocked_ips=[_serialize_blocked_ip(record) for record in repository.list_blocked_ips()],
         top_offenders=[_serialize_blocked_ip(record) for record in repository.list_top_ip_reputations(limit=10)],
         recent_transitions=repository.list_recent_reputation_transitions(limit=20),
+        enforcement_mode=enforcement_service.config.enforcement_mode,
     )
 
 
@@ -824,6 +825,7 @@ def alerts_view(
         ),
         alert_types=repository.get_distinct_alert_types(),
         blocked_ip_count=len(repository.list_blocked_ips()),
+        enforcement_mode=enforcement_service.config.enforcement_mode,
     )
 
 
@@ -911,9 +913,24 @@ async def block_ip_entry(request: Request):
     if err:
         return err
     payload = await _parse_payload(request, BlockIPRequest)
-    _audit(session.username, "block_ip", payload.ip, request)
-    record = enforcement_service.manual_block_ip(payload.ip, payload.reason)
-    return _serialize_blocked_ip(record)
+    return _serialize_blocked_ip(_manual_block(session.username, payload, request))
+
+
+def _manual_block(username: str, payload: BlockIPRequest | IPControlRequest, request: Request) -> dict:
+    if not _is_valid_ip(payload.ip) or "%" in payload.ip:
+        raise HTTPException(status_code=422, detail="Expected a single IPv4 or IPv6 address")
+    action = "ip_control:manual_block" if isinstance(payload, IPControlRequest) else "block_ip"
+    if payload.override_protected:
+        action += ":override_protected"
+    try:
+        return enforcement_service.manual_block_ip(
+            payload.ip,
+            payload.reason,
+            override_protected=payload.override_protected,
+            audit={"actor": username, "action": action, "source_ip": _client_ip(request)},
+        )
+    except ProtectedRangeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.delete("/blocked-ips/{ip}", response_model=BlockedIPResponse)
@@ -937,6 +954,8 @@ async def ip_controls(request: Request):
     if err:
         return err
     payload = await _parse_payload(request, IPControlRequest)
+    if payload.action == "manual_block":
+        return _serialize_blocked_ip(_manual_block(session.username, payload, request))
     _audit(session.username, f"ip_control:{payload.action}", payload.ip, request)
     try:
         record = enforcement_service.apply_ip_control(
@@ -1008,7 +1027,7 @@ async def block_ip(request: Request):
     if err:
         return err
     payload = await _parse_payload(request, BlockIPRequest)
-    _audit(session.username, "block_ip", payload.ip, request)
+    _manual_block(session.username, payload, request)
     alert = DetectionAlert(
         ip=payload.ip,
         endpoint=payload.endpoint,
@@ -1020,7 +1039,6 @@ async def block_ip(request: Request):
         metadata={"action": "block_ip", "legacy_route": True},
     )
     alert_id = repository.insert_alert(alert)
-    enforcement_service.manual_block_ip(payload.ip, payload.reason)
     created = repository.get_alert(alert_id)
     if not created:
         raise HTTPException(status_code=500, detail="Unable to persist block request")

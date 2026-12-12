@@ -593,7 +593,12 @@ def test_ensure_schema_serializes_with_advisory_lock_and_commits_per_ddl(pg_repo
 
 def test_tick_releases_expired_block_clears_cooldown_and_skips_idle_ips(pg_repo, blocklist_manager):
     t0 = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
-    cfg = ReputationConfig(scoring_window_seconds=86400, block_duration_seconds=1800, cooldown_duration_seconds=1800)
+    cfg = ReputationConfig(
+        scoring_window_seconds=86400,
+        block_duration_seconds=1800,
+        cooldown_duration_seconds=1800,
+        enforcement_mode="enforce",
+    )
     enforcement = EnforcementService(repository=pg_repo, blocklist_manager=blocklist_manager, config=cfg)
     engine = SecurityEngine(repository=pg_repo, enforcement_service=enforcement)
     monitor = LogMonitorService(engine=engine)
@@ -708,7 +713,7 @@ def test_concurrent_expiry_tick_vs_new_high_alert(pg_url, tmp_path, monkeypatch)
         repo.ensure_schema()
         repo._get_pool().wait()
         blocklist_path = tmp_path / "blocklist.conf"
-        cfg = ReputationConfig(block_duration_seconds=1800, cooldown_duration_seconds=1800)
+        cfg = ReputationConfig(block_duration_seconds=1800, cooldown_duration_seconds=1800, enforcement_mode="enforce")
         enforcement = EnforcementService(
             repository=repo,
             blocklist_manager=NginxBlocklistManager(str(blocklist_path)),
@@ -832,7 +837,7 @@ def test_concurrent_tick_vs_manual_block_and_alert_status_update(pg_url, tmp_pat
         repo.ensure_schema()
         repo._get_pool().wait()
         blocklist_path = tmp_path / "blocklist.conf"
-        cfg = ReputationConfig(block_duration_seconds=1800, cooldown_duration_seconds=1800)
+        cfg = ReputationConfig(block_duration_seconds=1800, cooldown_duration_seconds=1800, enforcement_mode="enforce")
         enforcement = EnforcementService(
             repository=repo,
             blocklist_manager=NginxBlocklistManager(str(blocklist_path)),

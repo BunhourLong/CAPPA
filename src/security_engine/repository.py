@@ -1531,6 +1531,15 @@ class SecurityRepository:
             conn.commit()
         return row
 
+    @staticmethod
+    def insert_audit_event(
+        conn: Connection, *, actor: str | None, action: str, target: str | None, source_ip: str | None
+    ) -> None:
+        conn.execute(
+            "INSERT INTO audit_logs (actor, action, target, source_ip) VALUES (%s, %s, %s, %s)",
+            (actor, action, target, source_ip),
+        )
+
     def log_audit_event(
         self,
         actor: str | None,
@@ -1539,16 +1548,8 @@ class SecurityRepository:
         source_ip: str | None,
     ) -> None:
         try:
-            with self.connection() as conn:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        INSERT INTO audit_logs (actor, action, target, source_ip)
-                        VALUES (%s, %s, %s, %s)
-                        """,
-                        (actor, action, target, source_ip),
-                    )
-                conn.commit()
+            with self._transact() as conn:
+                self.insert_audit_event(conn, actor=actor, action=action, target=target, source_ip=source_ip)
         except Exception:  # noqa: BLE001, S110 — audit failures must never break the caller
             pass
 

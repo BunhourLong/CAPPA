@@ -10,7 +10,14 @@ import {
   humanize,
   percentOf,
 } from '../core/format';
-import type { BlockedIp, DashboardStats, DashboardView, MapPoint } from '../core/models';
+import { blockedLabel, isEnforced } from '../core/alert-insights';
+import type {
+  BlockedIp,
+  DashboardStats,
+  DashboardView,
+  EnforcementMode,
+  MapPoint,
+} from '../core/models';
 import { ALERT_PRESETS, alertIpPath } from '../core/shortcuts';
 import { siemApi } from '../core/siem-api';
 import { usePoll } from '../core/use-poll';
@@ -208,7 +215,10 @@ function Verdict({ view }: { view: DashboardView }) {
   ];
   const counts = [
     ...verdicts,
-    { label: 'Blocked IPs', count: blocked_ips.length },
+    {
+      label: 'Blocked IPs',
+      count: blocked_ips.filter((row) => isEnforced(row, view.enforcement_mode)).length,
+    },
     { label: 'Loaded alerts', count: summary.loaded },
   ];
   return (
@@ -280,12 +290,14 @@ function blockCountdown(blocked: BlockedIp): string {
     : 'until analyst review';
 }
 
-function ActiveBlocks({ rows }: { rows: BlockedIp[] }) {
+function ActiveBlocks({ rows, mode }: { rows: BlockedIp[]; mode: EnforcementMode }) {
   return (
     <section>
       <div className={s['section-heading']}>
-        <h2>Active Blocks</h2>
-        <span className={s['detail']}>{rows.length} IPs</span>
+        <h2>{mode === 'observe' ? 'Block decisions' : 'Active Blocks'}</h2>
+        <span className={s['detail']}>
+          {rows.length} IPs · {mode === 'observe' ? 'Observe mode' : 'Enforce mode'}
+        </span>
       </div>
       <ul className={s['blocks']}>
         {rows.map((row) => (
@@ -297,6 +309,7 @@ function ActiveBlocks({ rows }: { rows: BlockedIp[] }) {
             </div>
             <div>
               <span className={s['detail']}>{row.manual_blocked ? 'manual' : 'auto'}</span>
+              <span className={s['tag']}>{blockedLabel(row, mode)}</span>
               <span>{blockCountdown(row)}</span>
             </div>
           </li>
@@ -307,7 +320,13 @@ function ActiveBlocks({ rows }: { rows: BlockedIp[] }) {
   );
 }
 
-function TopOffenders({ rows }: { rows: DashboardView['top_offenders'] }) {
+function TopOffenders({
+  rows,
+  mode,
+}: {
+  rows: DashboardView['top_offenders'];
+  mode: EnforcementMode;
+}) {
   return (
     <section>
       <div className={s['subheading']}>
@@ -333,7 +352,14 @@ function TopOffenders({ rows }: { rows: DashboardView['top_offenders'] }) {
                   <IpLink ip={offender.ip} />
                 </td>
                 <td>
-                  <StateLabel state={offender.current_state} />
+                  <StateLabel
+                    state={offender.current_state}
+                    label={
+                      offender.current_state === 'blocked'
+                        ? blockedLabel(offender, mode)
+                        : undefined
+                    }
+                  />
                 </td>
                 <td>{formatScore(offender.current_score)}</td>
                 <td className="nowrap">{enforcementWindow(offender) ?? '-'}</td>
@@ -356,22 +382,31 @@ function TopOffenders({ rows }: { rows: DashboardView['top_offenders'] }) {
   );
 }
 
-function TopIps({ rows }: { rows: DashboardStats['top_ips'] }) {
+function TopIps({ view }: { view: DashboardView }) {
+  const manual = new Set(view.blocked_ips.filter((row) => row.manual_blocked).map((row) => row.ip));
   return (
     <section>
       <h2 className={s['subheading']}>Top IPs by alerts</h2>
       <ul className={s['bars']}>
-        {rows.slice(0, 8).map((row) => (
+        {view.analytics.top_ips.slice(0, 8).map((row) => (
           <li key={row.ip}>
             <div>
               <IpLink ip={row.ip} />
               <span className={s['ip-meta']}>
-                <StateLabel state={row.current_state} /> {row.alert_count}
+                <StateLabel
+                  state={row.current_state}
+                  label={
+                    row.current_state === 'blocked'
+                      ? blockedLabel({ manual_blocked: manual.has(row.ip) }, view.enforcement_mode)
+                      : undefined
+                  }
+                />{' '}
+                {row.alert_count}
               </span>
             </div>
           </li>
         ))}
-        {!rows.length && <li className={s['empty']}>No data.</li>}
+        {!view.analytics.top_ips.length && <li className={s['empty']}>No data.</li>}
       </ul>
     </section>
   );
@@ -536,8 +571,8 @@ export default function DashboardPage() {
             </div>
             <div className={cx(s['band'], s['triage-band'])}>
               <div>
-                <ActiveBlocks rows={view.blocked_ips} />
-                <TopOffenders rows={view.top_offenders} />
+                <ActiveBlocks rows={view.blocked_ips} mode={view.enforcement_mode} />
+                <TopOffenders rows={view.top_offenders} mode={view.enforcement_mode} />
               </div>
               <section>
                 <div className={s['section-heading']}>
@@ -550,7 +585,7 @@ export default function DashboardPage() {
                   Recent alerts mapped to approximate public IP locations
                 </p>
                 <AttackMap points={mapPoints} failed={mapFailed} />
-                <TopIps rows={view.analytics.top_ips} />
+                <TopIps view={view} />
               </section>
             </div>
             <div className={cx(s['band'], s['reputation-band'])}>
