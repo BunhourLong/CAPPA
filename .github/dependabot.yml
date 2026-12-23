@@ -29,7 +29,6 @@ updates:
     ignore:
       - dependency-name: scapy
       - dependency-name: pymongo
-      - dependency-name: streamlit
       - dependency-name: plotly
       - dependency-name: python-nmap
   - package-ecosystem: npm
