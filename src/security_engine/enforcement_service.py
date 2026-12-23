@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from typing import Iterator
 
 from psycopg import Connection
 
@@ -25,8 +27,25 @@ def _log(message: str) -> None:
     print(f"[security_engine] {message}", flush=True)
 
 
-class ProtectedRangeError(ValueError):
+class RefusedAction(ValueError):
+    """An action we refused ourselves: its message holds no outside data, so the audit row may keep it."""
+
+
+class ProtectedRangeError(RefusedAction):
     """Manual block of a protected IP without an explicit override."""
+
+
+class _AlertNotFound(RefusedAction):
+    pass
+
+
+def _failure_detail(exc: Exception) -> str:
+    # Library messages (psycopg above all) can quote data; keep only their type.
+    return str(exc) if isinstance(exc, RefusedAction) else type(exc).__name__
+
+
+def _actor(audit: dict[str, str | None] | None) -> str | None:
+    return audit["actor"] if audit else None
 
 
 class EnforcementService:
@@ -111,6 +130,7 @@ class EnforcementService:
         manual_or_auto: str = "auto",
         now: datetime | None = None,
         conn: Connection | None = None,
+        actor: str | None = None,
     ) -> dict:
         if conn is not None:
             return self._recalculate_locked(
@@ -120,6 +140,7 @@ class EnforcementService:
                 source_alert_ids=source_alert_ids,
                 manual_or_auto=manual_or_auto,
                 now=now,
+                actor=actor,
             )
         with self.repository.ip_transaction(ip) as locked_conn:
             return self._recalculate_locked(
@@ -129,6 +150,7 @@ class EnforcementService:
                 source_alert_ids=source_alert_ids,
                 manual_or_auto=manual_or_auto,
                 now=now,
+                actor=actor,
             )
 
     def _recalculate_locked(
@@ -140,6 +162,7 @@ class EnforcementService:
         source_alert_ids: list[int] | None,
         manual_or_auto: str,
         now: datetime | None,
+        actor: str | None,
     ) -> dict:
         """Score one IP inside a transaction that already holds the per-IP advisory lock."""
         effective_now = ensure_utc(now) or utc_now()
@@ -186,6 +209,7 @@ class EnforcementService:
                     source_alert_ids=evaluation.source_alert_ids,
                     manual_or_auto=manual_or_auto,
                     created_at=effective_now,
+                    actor=actor,
                 ),
                 conn=conn,
             )
@@ -242,23 +266,95 @@ class EnforcementService:
             ]
             self.blocklist_manager.write_blocklist(blocked_ips)
 
-    def update_alert_status(self, alert_id: int, status: str) -> dict | None:
-        current = self.repository.get_alert(alert_id)
-        if not current:
+    def _audit_success(
+        self, conn: Connection, audit: dict[str, str | None] | None, target: str, detail: str | None = None
+    ) -> None:
+        """The success row joins the action's transaction: both commit, or neither does."""
+        if audit is not None:
+            self.repository.insert_audit_event(conn, target=target, outcome="success", detail=detail, **audit)
+
+    def _audit_failure(self, audit: dict[str, str | None] | None, target: str, detail: str) -> None:
+        """Written after the rollback, in its own transaction. Never raises."""
+        if audit is not None:
+            self.repository.log_audit_event(target=target, outcome="failure", detail=detail, **audit)
+
+    @contextmanager
+    def _audit_on_error(self, audit: dict[str, str | None] | None, target: str) -> Iterator[None]:
+        try:
+            yield
+        except Exception as exc:
+            self._audit_failure(audit, target, _failure_detail(exc))
+            raise
+
+    @contextmanager
+    def _audited(self, ip: str, audit: dict[str, str | None] | None) -> Iterator[Connection]:
+        """One IP's change under its lock, with its audit row. Sync the blocklist after, never inside."""
+        with self._audit_on_error(audit, ip), self.repository.ip_transaction(ip) as conn:
+            yield conn
+            self._audit_success(conn, audit, ip)
+
+    def update_alert_status(
+        self, alert_id: int, status: str, *, audit: dict[str, str | None] | None = None
+    ) -> dict | None:
+        target = f"alert:{alert_id}"
+        try:
+            with self._audit_on_error(audit, target):
+                current = self.repository.get_alert(alert_id)
+                if not current:
+                    raise _AlertNotFound("not_found")
+                with self.repository.ip_transaction(current["ip"]) as conn:
+                    # Re-read under the lock: the status may have changed, or the alert been archived.
+                    previous = self.repository.get_alert(alert_id, conn=conn)
+                    if not previous:
+                        raise _AlertNotFound("not_found")
+                    self.repository.update_alert_status(alert_id, status, conn=conn)
+                    self.recalculate_ip_reputation(
+                        previous["ip"],
+                        trigger_reason=f"alert_status_changed:{status}",
+                        source_alert_ids=[alert_id],
+                        manual_or_auto="manual",
+                        conn=conn,
+                        actor=_actor(audit),
+                    )
+                    self._audit_success(conn, audit, target, f"{previous['status']}->{status}")
+                    updated = self.repository.get_alert(alert_id, conn=conn)
+        except _AlertNotFound:
             return None
-        with self.repository.ip_transaction(current["ip"]) as conn:
-            alert = self.repository.update_alert_status(alert_id, status, conn=conn)
-            if not alert:
-                return None
-            self.recalculate_ip_reputation(
-                alert["ip"],
-                trigger_reason=f"alert_status_changed:{status}",
-                source_alert_ids=[alert_id],
-                manual_or_auto="manual",
-                conn=conn,
-            )
         self.sync_blocklist()
-        return self.repository.get_alert(alert_id)
+        return updated
+
+    def archive_all_alerts(self, audit: dict[str, str | None]) -> int:
+        """Hide every live alert and stop it counting, keeping the rows. Returns how many."""
+        archived = 0
+        try:
+            max_id, ips = self.repository.list_live_alert_ips()
+            # shortcut: one IP at a time inside the request; move to a job when a clear takes too long.
+            for ip in ips:
+                # Re-scored in the same transaction, so a released block carries this actor, not the engine's.
+                with self.repository.ip_transaction(ip) as conn:
+                    count = self.repository.archive_alerts_for_ip(ip, max_id, conn=conn)
+                    if count:  # 0: a concurrent archive got here first and has already re-scored
+                        self.recalculate_ip_reputation(
+                            ip,
+                            trigger_reason="alerts_archived",
+                            manual_or_auto="manual",
+                            conn=conn,
+                            actor=_actor(audit),
+                        )
+                archived += count
+            with self.repository.connection() as conn:
+                self._audit_success(conn, audit, "alerts", f"{archived} archived")
+                conn.commit()
+        except Exception as exc:
+            # IPs already committed stay archived: say how many, and apply their releases.
+            self._audit_failure(audit, "alerts", f"{_failure_detail(exc)} after {archived} archived")
+            try:
+                self.sync_blocklist()
+            except Exception as sync_exc:
+                _log(f"Blocklist sync after a failed archive failed: {type(sync_exc).__name__}")
+            raise
+        self.sync_blocklist()
+        return archived
 
     def _apply_override(
         self,
@@ -270,7 +366,7 @@ class EnforcementService:
         **override_fields,
     ) -> dict:
         """Apply an analyst override and re-score the IP under the per-IP advisory lock."""
-        with self.repository.ip_transaction(ip) as conn:
+        with self._audited(ip, audit) as conn:
             self.repository.set_ip_override_fields(ip, conn=conn, **override_fields)
             record = self.recalculate_ip_reputation(
                 ip,
@@ -278,9 +374,8 @@ class EnforcementService:
                 manual_or_auto="manual",
                 now=now,
                 conn=conn,
+                actor=_actor(audit),
             )
-            if audit is not None:
-                self.repository.insert_audit_event(conn, target=ip, **audit)
         self.sync_blocklist()
         return record
 
@@ -292,8 +387,9 @@ class EnforcementService:
         override_protected: bool = False,
         audit: dict[str, str | None] | None = None,
     ) -> dict:
-        if not override_protected and is_protected_ip(ip, self.config.protected_networks):
-            raise ProtectedRangeError("protected_range")
+        with self._audit_on_error(audit, ip):
+            if not override_protected and is_protected_ip(ip, self.config.protected_networks):
+                raise ProtectedRangeError("protected_range")
         return self._apply_override(
             ip,
             trigger_reason="manual_block_requested",
@@ -306,9 +402,9 @@ class EnforcementService:
             manual_blocked=True,
         )
 
-    def manual_unblock_ip(self, ip: str) -> dict:
+    def manual_unblock_ip(self, ip: str, *, audit: dict[str, str | None] | None = None) -> dict:
         now = utc_now()
-        with self.repository.ip_transaction(ip) as conn:
+        with self._audited(ip, audit) as conn:
             existing = self._get_existing_record(ip, conn=conn)
             if existing.alert_hold_active:
                 pending = existing.unresolved_alert_count + existing.malicious_alert_count
@@ -317,7 +413,7 @@ class EnforcementService:
                     if pending > 0
                     else "an older unresolved/malicious alert still requires analyst review"
                 )
-                raise ValueError(
+                raise RefusedAction(
                     f"Cannot unblock {ip}: alert hold is active ({detail}). "
                     "Mark all alerts safe first, or use force_unblock (admin only)."
                 )
@@ -337,11 +433,14 @@ class EnforcementService:
                 manual_or_auto="manual",
                 now=now,
                 conn=conn,
+                actor=_actor(audit),
             )
         self.sync_blocklist()
         return record
 
-    def force_unblock_ip(self, ip: str, duration_seconds: int | None = None) -> dict:
+    def force_unblock_ip(
+        self, ip: str, duration_seconds: int | None = None, *, audit: dict[str, str | None] | None = None
+    ) -> dict:
         """Admin-only: release an alert-hold block for a cooldown window, bypassing alert review."""
         now = utc_now()
         window = duration_seconds or self.config.suppress_duration_seconds
@@ -349,6 +448,7 @@ class EnforcementService:
             ip,
             trigger_reason="force_unblock_requested",
             now=now,
+            audit=audit,
             whitelist=False,
             analyst_override="force_unblock",
             blocked_until=None,
@@ -357,10 +457,11 @@ class EnforcementService:
             manual_blocked=False,
         )
 
-    def trust_ip(self, ip: str, *, whitelist: bool = True) -> dict:
+    def trust_ip(self, ip: str, *, whitelist: bool = True, audit: dict[str, str | None] | None = None) -> dict:
         return self._apply_override(
             ip,
             trigger_reason="analyst_trusted_ip",
+            audit=audit,
             whitelist=whitelist,
             analyst_override="trusted",
             blocked_until=None,
@@ -369,10 +470,11 @@ class EnforcementService:
             manual_blocked=False,
         )
 
-    def remove_trust_ip(self, ip: str) -> dict:
+    def remove_trust_ip(self, ip: str, *, audit: dict[str, str | None] | None = None) -> dict:
         return self._apply_override(
             ip,
             trigger_reason="analyst_removed_trust",
+            audit=audit,
             whitelist=False,
             analyst_override=None,
             blocked_until=None,
@@ -387,10 +489,11 @@ class EnforcementService:
         *,
         duration_seconds: int | None = None,
         whitelist: bool | None = None,
+        audit: dict[str, str | None] | None = None,
     ) -> dict:
         now = utc_now()
         suppression_window = duration_seconds or self.config.suppress_duration_seconds
-        with self.repository.ip_transaction(ip) as conn:
+        with self._audited(ip, audit) as conn:
             existing = self._get_existing_record(ip, conn=conn)
             self.repository.set_ip_override_fields(
                 ip,
@@ -408,12 +511,13 @@ class EnforcementService:
                 manual_or_auto="manual",
                 now=now,
                 conn=conn,
+                actor=_actor(audit),
             )
         self.sync_blocklist()
         return record
 
-    def clear_override(self, ip: str) -> dict:
-        with self.repository.ip_transaction(ip) as conn:
+    def clear_override(self, ip: str, *, audit: dict[str, str | None] | None = None) -> dict:
+        with self._audited(ip, audit) as conn:
             existing = self._get_existing_record(ip, conn=conn)
             self.repository.set_ip_override_fields(
                 ip,
@@ -430,6 +534,7 @@ class EnforcementService:
                 trigger_reason="analyst_cleared_override",
                 manual_or_auto="manual",
                 conn=conn,
+                actor=_actor(audit),
             )
         self.sync_blocklist()
         return record
@@ -441,21 +546,22 @@ class EnforcementService:
         *,
         reason: str | None = None,
         duration_seconds: int | None = None,
+        audit: dict[str, str | None] | None = None,
     ) -> dict:
         if action == "manual_block":
-            return self.manual_block_ip(ip, reason)
+            return self.manual_block_ip(ip, reason, audit=audit)
         if action == "manual_unblock":
-            return self.manual_unblock_ip(ip)
+            return self.manual_unblock_ip(ip, audit=audit)
         if action == "force_unblock":
-            return self.force_unblock_ip(ip, duration_seconds=duration_seconds)
+            return self.force_unblock_ip(ip, duration_seconds=duration_seconds, audit=audit)
         if action in {"trust", "whitelist"}:
-            return self.trust_ip(ip, whitelist=action == "whitelist")
+            return self.trust_ip(ip, whitelist=action == "whitelist", audit=audit)
         if action in {"clear_trust", "unwhitelist"}:
-            return self.remove_trust_ip(ip)
+            return self.remove_trust_ip(ip, audit=audit)
         if action == "suppress_auto_block":
-            return self.suppress_auto_block(ip, duration_seconds=duration_seconds)
+            return self.suppress_auto_block(ip, duration_seconds=duration_seconds, audit=audit)
         if action == "clear_override":
-            return self.clear_override(ip)
+            return self.clear_override(ip, audit=audit)
 
         raise ValueError(f"Unsupported IP control action: {action}")
 

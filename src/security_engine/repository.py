@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 import threading
 from collections.abc import Sequence
 from contextlib import contextmanager
@@ -91,6 +92,17 @@ IP_REPUTATION_SELECT = """
         reputation_reasons,
         updated_at
     FROM ip_reputations
+"""
+
+
+# Stops mistakes and injected DML. The app role owns the tables, so it is not proof against a takeover.
+APPEND_ONLY_TABLES = ("audit_logs", "ip_reputation_transitions")
+APPEND_ONLY_FUNCTION = """
+    CREATE OR REPLACE FUNCTION reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
+    END
+    $$
 """
 
 
@@ -251,7 +263,8 @@ class SecurityRepository:
                     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     updated_at TIMESTAMPTZ,
-                    confidence INTEGER NOT NULL DEFAULT 50
+                    confidence INTEGER NOT NULL DEFAULT 50,
+                    archived_at TIMESTAMPTZ
                 )
                 """,
             ),
@@ -268,7 +281,8 @@ class SecurityRepository:
                     trigger_reason TEXT NOT NULL,
                     source_alert_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
                     manual_or_auto VARCHAR(16) NOT NULL DEFAULT 'auto',
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    actor VARCHAR(64)
                 )
                 """,
             ),
@@ -294,7 +308,9 @@ class SecurityRepository:
                     action VARCHAR(64) NOT NULL,
                     target TEXT,
                     source_ip TEXT,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    outcome VARCHAR(16),
+                    detail TEXT
                 )
                 """,
             ),
@@ -404,6 +420,26 @@ class SecurityRepository:
                 "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS confidence INTEGER NOT NULL DEFAULT 50",
             ),
             (
+                "alerts",
+                "archived_at",
+                "ALTER TABLE alerts ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ",
+            ),
+            (
+                "ip_reputation_transitions",
+                "actor",
+                "ALTER TABLE ip_reputation_transitions ADD COLUMN IF NOT EXISTS actor VARCHAR(64)",
+            ),
+            (
+                "audit_logs",
+                "outcome",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS outcome VARCHAR(16)",
+            ),
+            (
+                "audit_logs",
+                "detail",
+                "ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS detail TEXT",
+            ),
+            (
                 "users",
                 "role",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(16) NOT NULL DEFAULT 'readonly'",
@@ -429,11 +465,11 @@ class SecurityRepository:
                 "CREATE INDEX IF NOT EXISTS idx_alerts_ip_created_at ON alerts (ip, created_at DESC)",
             ),
             (
-                "idx_alerts_hold_lookup",
+                "idx_alerts_hold_active",
                 """
-                CREATE INDEX IF NOT EXISTS idx_alerts_hold_lookup
+                CREATE INDEX IF NOT EXISTS idx_alerts_hold_active
                 ON alerts (ip, severity, type, created_at)
-                WHERE status IN ('unresolved', 'malicious')
+                WHERE status IN ('unresolved', 'malicious') AND archived_at IS NULL
                 """,
             ),
             (
@@ -539,6 +575,27 @@ class SecurityRepository:
                             if index_name not in existing_indexes and f"ON {target_table} " in ddl:
                                 cur.execute(ddl)
                                 conn.commit()
+
+                    # Replaced by idx_alerts_hold_active, which exists by now.
+                    if "idx_alerts_hold_lookup" in existing_indexes:
+                        cur.execute("DROP INDEX IF EXISTS idx_alerts_hold_lookup")
+                        conn.commit()
+
+                    for table_name in APPEND_ONLY_TABLES:
+                        trigger_name = f"{table_name}_append_only"
+                        cur.execute(
+                            "SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass(%s) AND tgname = %s",
+                            (table_name, trigger_name),
+                        )
+                        if cur.fetchone() is None:
+                            cur.execute(APPEND_ONLY_FUNCTION)
+                            cur.execute(
+                                sql.SQL(
+                                    "CREATE TRIGGER {} BEFORE UPDATE OR DELETE OR TRUNCATE ON {} "
+                                    "FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_mutation()"
+                                ).format(sql.Identifier(trigger_name), sql.Identifier(table_name))
+                            )
+                        conn.commit()
 
                     # Scope backfilled watermarks by scored count + last_alert_at so later-ID
                     # unscored alerts with earlier timestamps stay above last_scored_alert_id,
@@ -711,7 +768,7 @@ class SecurityRepository:
         filter_ip: str | None = None,
         blocked_only: bool = False,
     ) -> list[dict]:
-        where_clauses: list[str] = []
+        where_clauses: list[str] = ["alerts.archived_at IS NULL"]
         params: list = []
 
         if filter_type:
@@ -729,9 +786,7 @@ class SecurityRepository:
         if blocked_only:
             where_clauses.append("ip_reputations.current_state = 'blocked'")
 
-        where_sql = ""
-        if where_clauses:
-            where_sql = "WHERE " + " AND ".join(where_clauses)
+        where_sql = "WHERE " + " AND ".join(where_clauses)
 
         params.extend([limit, offset])
 
@@ -763,6 +818,7 @@ class SecurityRepository:
                         created_at
                     FROM alerts
                     WHERE ip = %s
+                      AND archived_at IS NULL
                     ORDER BY created_at ASC
                     """
                 ),
@@ -780,6 +836,7 @@ class SecurityRepository:
                     created_at
                 FROM alerts
                 WHERE ip = %s
+                  AND archived_at IS NULL
                   AND created_at >= %s
                 ORDER BY created_at ASC
                 """
@@ -818,6 +875,7 @@ class SecurityRepository:
                     FROM alerts a
                     WHERE a.ip = %s
                       AND a.status IN ('unresolved', 'malicious')
+                      AND a.archived_at IS NULL
                     ORDER BY a.severity, a.type
                     LIMIT 1
                 )
@@ -829,6 +887,7 @@ class SecurityRepository:
                     FROM alerts a
                     WHERE a.ip = %s
                       AND a.status IN ('unresolved', 'malicious')
+                      AND a.archived_at IS NULL
                       AND (a.severity, a.type) > (dp.severity, dp.type)
                     ORDER BY a.severity, a.type
                     LIMIT 1
@@ -853,6 +912,7 @@ class SecurityRepository:
                 FROM alerts a
                 WHERE a.ip = %s
                   AND a.status IN ('unresolved', 'malicious')
+                  AND a.archived_at IS NULL
                   AND a.severity = eligible.severity
                   AND a.type = eligible.type
                   AND a.created_at < %s
@@ -889,7 +949,7 @@ class SecurityRepository:
     ) -> list[int]:
         """One unresolved/malicious alert older than the scoring window that still justifies an alert hold.
 
-        Uses a loose index scan over distinct (severity, type) pairs in idx_alerts_hold_lookup so
+        Uses a loose index scan over distinct (severity, type) pairs in idx_alerts_hold_active so
         only eligible pairs touch created_at < before, keeping scans bounded under any weight config.
         """
         query, params = self._older_hold_query(
@@ -925,7 +985,7 @@ class SecurityRepository:
                        OR safe_alert_count > 0
                     UNION
                     SELECT DISTINCT host(ip) FROM alerts
-                    WHERE created_at >= %s
+                    WHERE created_at >= %s AND archived_at IS NULL
                     ORDER BY ip
                     """,
                     (since,),
@@ -939,6 +999,7 @@ class SecurityRepository:
                     """
                     SELECT host(ip) AS ip, type, severity
                     FROM alerts
+                    WHERE archived_at IS NULL
                     ORDER BY created_at DESC
                     LIMIT %s
                     """,
@@ -952,7 +1013,7 @@ class SecurityRepository:
                 cur.execute(
                     f"""
                     {ALERT_WITH_REPUTATION_SELECT}
-                    WHERE alerts.id = %s
+                    WHERE alerts.id = %s AND alerts.archived_at IS NULL
                     """,
                     (alert_id,),
                 )
@@ -965,21 +1026,32 @@ class SecurityRepository:
                     """
                     UPDATE alerts
                     SET status = %s, updated_at = NOW()
-                    WHERE id = %s
+                    WHERE id = %s AND archived_at IS NULL
                     RETURNING id, event_id, host(ip) AS ip, endpoint, type, severity, status, message, metadata, created_at, updated_at, confidence
                     """,
                     (status, alert_id),
                 )
                 return cur.fetchone()
 
-    def delete_all_alerts(self) -> int:
-        with self.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("LOCK TABLE alerts IN ACCESS EXCLUSIVE MODE")
-                cur.execute("DELETE FROM alerts")
-                deleted = cur.rowcount
-            conn.commit()
-        return deleted
+    def list_live_alert_ips(self) -> tuple[int, list[str]]:
+        """The highest live alert id and the IPs that have live alerts, from one snapshot."""
+        with self._transact() as db:
+            rows = db.execute(
+                """
+                SELECT host(ip) AS ip, MAX(MAX(id)) OVER () AS max_id
+                FROM alerts
+                WHERE archived_at IS NULL
+                GROUP BY ip
+                ORDER BY ip
+                """
+            ).fetchall()
+        return (rows[0]["max_id"] if rows else 0), [row["ip"] for row in rows]
+
+    def archive_alerts_for_ip(self, ip: str, max_id: int, conn: Connection) -> int:
+        return conn.execute(
+            "UPDATE alerts SET archived_at = NOW() WHERE ip = %s AND id <= %s AND archived_at IS NULL",
+            (ip, max_id),
+        ).rowcount
 
     def summarize_alerts_for_ip(self, ip: str) -> dict:
         with self.connection() as conn:
@@ -993,7 +1065,7 @@ class SecurityRepository:
                         COUNT(*) FILTER (WHERE status = 'unresolved')::INTEGER AS unresolved_alert_count,
                         COUNT(*) FILTER (WHERE status = 'malicious')::INTEGER AS malicious_alert_count
                     FROM alerts
-                    WHERE ip = %s
+                    WHERE ip = %s AND archived_at IS NULL
                     GROUP BY ip
                     """,
                     (ip,),
@@ -1016,7 +1088,7 @@ class SecurityRepository:
                     """
                     SELECT
                         (SELECT MAX(occurred_at) FROM events WHERE ip = %s) AS last_seen,
-                        (SELECT MAX(created_at) FROM alerts WHERE ip = %s) AS last_alert_at
+                        (SELECT MAX(created_at) FROM alerts WHERE ip = %s AND archived_at IS NULL) AS last_alert_at
                     """,
                     (ip, ip),
                 )
@@ -1289,9 +1361,10 @@ class SecurityRepository:
                         trigger_reason,
                         source_alert_ids,
                         manual_or_auto,
-                        created_at
+                        created_at,
+                        actor
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
                     RETURNING
                         id,
                         host(ip) AS ip,
@@ -1314,6 +1387,7 @@ class SecurityRepository:
                         json.dumps(transition.source_alert_ids),
                         transition.manual_or_auto,
                         transition.created_at,
+                        transition.actor,
                     ),
                 )
                 row = cur.fetchone()
@@ -1415,7 +1489,7 @@ class SecurityRepository:
                     """
                     SELECT type, COUNT(*)::INTEGER AS count
                     FROM alerts
-                    WHERE created_at > NOW() - make_interval(hours => %s)
+                    WHERE created_at > NOW() - make_interval(hours => %s) AND archived_at IS NULL
                     GROUP BY type
                     ORDER BY count DESC
                     LIMIT 10
@@ -1431,7 +1505,7 @@ class SecurityRepository:
                     """
                     SELECT severity, COUNT(*)::INTEGER AS count
                     FROM alerts
-                    WHERE created_at > NOW() - make_interval(hours => %s)
+                    WHERE created_at > NOW() - make_interval(hours => %s) AND archived_at IS NULL
                     GROUP BY severity
                     ORDER BY count DESC
                     """,
@@ -1451,7 +1525,7 @@ class SecurityRepository:
                         COALESCE(r.current_score, 0)::DOUBLE PRECISION AS current_score
                     FROM alerts a
                     LEFT JOIN ip_reputations r ON r.ip = a.ip
-                    WHERE a.created_at > NOW() - make_interval(hours => %s)
+                    WHERE a.created_at > NOW() - make_interval(hours => %s) AND a.archived_at IS NULL
                     GROUP BY a.ip, r.current_state, r.current_score
                     ORDER BY alert_count DESC
                     LIMIT %s
@@ -1469,7 +1543,7 @@ class SecurityRepository:
                         date_trunc('hour', created_at) AS hour,
                         COUNT(*)::INTEGER AS count
                     FROM alerts
-                    WHERE created_at > NOW() - make_interval(hours => %s)
+                    WHERE created_at > NOW() - make_interval(hours => %s) AND archived_at IS NULL
                     GROUP BY hour
                     ORDER BY hour ASC
                     """,
@@ -1480,7 +1554,7 @@ class SecurityRepository:
     def get_distinct_alert_types(self) -> list[str]:
         with self.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT DISTINCT type FROM alerts ORDER BY type")
+                cur.execute("SELECT DISTINCT type FROM alerts WHERE archived_at IS NULL ORDER BY type")
                 return [row["type"] for row in cur.fetchall()]
 
     def get_user_by_username(self, username: str) -> dict | None:
@@ -1533,11 +1607,18 @@ class SecurityRepository:
 
     @staticmethod
     def insert_audit_event(
-        conn: Connection, *, actor: str | None, action: str, target: str | None, source_ip: str | None
+        conn: Connection,
+        *,
+        actor: str | None,
+        action: str,
+        target: str | None,
+        source_ip: str | None,
+        outcome: str | None = None,
+        detail: str | None = None,
     ) -> None:
         conn.execute(
-            "INSERT INTO audit_logs (actor, action, target, source_ip) VALUES (%s, %s, %s, %s)",
-            (actor, action, target, source_ip),
+            "INSERT INTO audit_logs (actor, action, target, source_ip, outcome, detail) VALUES (%s, %s, %s, %s, %s, %s)",
+            (actor, action, target, source_ip, outcome, detail),
         )
 
     def log_audit_event(
@@ -1546,19 +1627,30 @@ class SecurityRepository:
         action: str,
         target: str | None,
         source_ip: str | None,
+        outcome: str | None = None,
+        detail: str | None = None,
     ) -> None:
+        """Audit in a transaction of its own. Never raises: the caller's result or error stands."""
         try:
             with self._transact() as conn:
-                self.insert_audit_event(conn, actor=actor, action=action, target=target, source_ip=source_ip)
-        except Exception:  # noqa: BLE001, S110 — audit failures must never break the caller
-            pass
+                self.insert_audit_event(
+                    conn,
+                    actor=actor,
+                    action=action,
+                    target=target,
+                    source_ip=source_ip,
+                    outcome=outcome,
+                    detail=detail,
+                )
+        except Exception as exc:  # noqa: BLE001
+            print(f"[repository] audit write failed: {type(exc).__name__}", file=sys.stderr, flush=True)
 
     def list_audit_events(self, limit: int = 100) -> list[dict]:
         with self.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, actor, action, target, source_ip, created_at
+                    SELECT id, actor, action, target, source_ip, created_at, outcome, detail
                     FROM audit_logs
                     ORDER BY created_at DESC
                     LIMIT %s

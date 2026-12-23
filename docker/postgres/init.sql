@@ -28,16 +28,17 @@ CREATE TABLE IF NOT EXISTS alerts (
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ,
-    confidence INTEGER NOT NULL DEFAULT 50
+    confidence INTEGER NOT NULL DEFAULT 50,
+    archived_at TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_created_at ON alerts (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts (status);
 CREATE INDEX IF NOT EXISTS idx_alerts_type ON alerts (type);
 CREATE INDEX IF NOT EXISTS idx_alerts_ip_created_at ON alerts (ip, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_alerts_hold_lookup
+CREATE INDEX IF NOT EXISTS idx_alerts_hold_active
     ON alerts (ip, severity, type, created_at)
-    WHERE status IN ('unresolved', 'malicious');
+    WHERE status IN ('unresolved', 'malicious') AND archived_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS ip_reputations (
     ip INET PRIMARY KEY,
@@ -81,7 +82,8 @@ CREATE TABLE IF NOT EXISTS ip_reputation_transitions (
     trigger_reason TEXT NOT NULL,
     source_alert_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
     manual_or_auto VARCHAR(16) NOT NULL DEFAULT 'auto',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    actor VARCHAR(64)
 );
 
 CREATE INDEX IF NOT EXISTS idx_ip_reputation_transitions_created_at
@@ -104,11 +106,27 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     action VARCHAR(64) NOT NULL,
     target TEXT,
     source_ip TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    outcome VARCHAR(16),
+    detail TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs (actor);
+
+-- Append-only. Keep in step with ensure_schema() in repository.py.
+CREATE OR REPLACE FUNCTION reject_audit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
+END
+$$;
+
+CREATE OR REPLACE TRIGGER audit_logs_append_only
+    BEFORE UPDATE OR DELETE OR TRUNCATE ON audit_logs
+    FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_mutation();
+CREATE OR REPLACE TRIGGER ip_reputation_transitions_append_only
+    BEFORE UPDATE OR DELETE OR TRUNCATE ON ip_reputation_transitions
+    FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_mutation();
 
 CREATE TABLE IF NOT EXISTS engine_state (
     log_path TEXT PRIMARY KEY,

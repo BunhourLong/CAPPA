@@ -12,9 +12,11 @@ import pytest
 from src.security_engine.enforcement import NginxBlocklistManager
 from src.security_engine.repository import SecurityRepository
 
+# The append-only triggers reject TRUNCATE; a superuser test role skips them for this one transaction.
 TRUNCATE_SQL = (
+    "DO $$ BEGIN SET LOCAL session_replication_role = replica; "
     "TRUNCATE events, alerts, ip_reputations, ip_reputation_transitions, audit_logs, engine_state "
-    "RESTART IDENTITY CASCADE"
+    "RESTART IDENTITY CASCADE; END $$"
 )
 
 

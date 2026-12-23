@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from unittest.mock import Mock
 
 import pytest
 from fastapi.routing import APIRoute
@@ -136,12 +137,15 @@ def _login_as(client, repo, role, active=True):
     client.cookies.set("siem_session", create_session_cookie(1, os.environ["SESSION_SECRET"]))
 
 
-def test_admin_routes_403_for_analyst_and_pass_for_admin(api_client, fake_repository):
-    fake_repository.delete_all_alerts.return_value = 3
+def test_admin_routes_403_for_analyst_and_pass_for_admin(api_client, fake_repository, monkeypatch):
+    from src.api import main
+
+    archive = Mock(return_value=3)
+    monkeypatch.setattr(main.enforcement_service, "archive_all_alerts", archive)
     _login_as(api_client, fake_repository, "analyst")
     assert api_client.post("/ip-controls", json=BODY).status_code == 403
     assert api_client.delete("/alerts").status_code == 403
-    fake_repository.delete_all_alerts.assert_not_called()
+    archive.assert_not_called()
     _login_as(api_client, fake_repository, "admin")
     assert api_client.delete("/alerts").json() == {"deleted": 3}
     assert api_client.post("/ip-controls", json={}).status_code == 422  # past the guard, body rejected

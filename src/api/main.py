@@ -926,9 +926,19 @@ async def block_ip_entry(request: Request):
     return _serialize_blocked_ip(_manual_block(session.username, payload, request))
 
 
-def _manual_block(username: str, payload: BlockIPRequest | IPControlRequest, request: Request) -> dict:
-    if not _is_valid_ip(payload.ip) or "%" in payload.ip:
+def _require_single_ip(ip: str) -> None:
+    # Before any change or audit row, so unvalidated text never reaches the append-only table.
+    if not _is_valid_ip(ip) or "%" in ip:
         raise HTTPException(status_code=422, detail="Expected a single IPv4 or IPv6 address")
+
+
+def _audit_entry(actor: str, action: str, request: Request) -> dict[str, str | None]:
+    """Who is doing what, for the service to record with its outcome."""
+    return {"actor": actor, "action": action, "source_ip": _client_ip(request)}
+
+
+def _manual_block(username: str, payload: BlockIPRequest | IPControlRequest, request: Request) -> dict:
+    _require_single_ip(payload.ip)
     action = "ip_control:manual_block" if isinstance(payload, IPControlRequest) else "block_ip"
     if payload.override_protected:
         action += ":override_protected"
@@ -937,7 +947,7 @@ def _manual_block(username: str, payload: BlockIPRequest | IPControlRequest, req
             payload.ip,
             payload.reason,
             override_protected=payload.override_protected,
-            audit={"actor": username, "action": action, "source_ip": _client_ip(request)},
+            audit=_audit_entry(username, action, request),
         )
     except ProtectedRangeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -949,9 +959,9 @@ def unblock_ip_entry(ip: str, request: Request):
     session, err = _require_analyst(request)
     if err:
         return err
-    _audit(session.username, "unblock_ip", ip, request)
+    _require_single_ip(ip)
     try:
-        record = enforcement_service.manual_unblock_ip(ip)
+        record = enforcement_service.manual_unblock_ip(ip, audit=_audit_entry(session.username, "unblock_ip", request))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return _serialize_blocked_ip(record)
@@ -966,13 +976,14 @@ async def ip_controls(request: Request):
     payload = await _parse_payload(request, IPControlRequest)
     if payload.action == "manual_block":
         return _serialize_blocked_ip(_manual_block(session.username, payload, request))
-    _audit(session.username, f"ip_control:{payload.action}", payload.ip, request)
+    _require_single_ip(payload.ip)
     try:
         record = enforcement_service.apply_ip_control(
             payload.ip,
             payload.action,
             reason=payload.reason,
             duration_seconds=payload.duration_seconds,
+            audit=_audit_entry(session.username, f"ip_control:{payload.action}", request),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -999,11 +1010,13 @@ def get_alert(alert_id: int, request: Request):
 
 
 async def _update_alert_status(alert_id: int, request: Request):
-    _, err = _require_analyst(request)
+    session, err = _require_analyst(request)
     if err:
         return err
     payload = await _parse_payload(request, UpdateAlertStatusRequest)
-    alert = enforcement_service.update_alert_status(alert_id, payload.status)
+    alert = enforcement_service.update_alert_status(
+        alert_id, payload.status, audit=_audit_entry(session.username, "alert_status", request)
+    )
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found")
     return _serialize_alert(alert)
@@ -1026,8 +1039,7 @@ def delete_all_alerts(request: Request):
     session, err = _require_admin(request)
     if err:
         return err
-    deleted = repository.delete_all_alerts()
-    _audit(session.username, "delete_all_alerts", f"{deleted} alerts deleted", request)
+    deleted = enforcement_service.archive_all_alerts(_audit_entry(session.username, "archive_alerts", request))
     return DeleteAlertsResponse(deleted=deleted)
 
 

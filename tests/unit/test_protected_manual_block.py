@@ -27,7 +27,7 @@ def admin_client(api_client, fake_repository):
 
 @pytest.mark.parametrize(("path", "extra"), BLOCK_ROUTES)
 @pytest.mark.parametrize("ip", ["127.0.0.1", "::ffff:127.0.0.1"])
-def test_manual_block_of_protected_ip_without_override_is_409_and_writes_nothing(
+def test_manual_block_of_protected_ip_without_override_is_409_and_only_audits_the_refusal(
     admin_client, fake_repository, path, extra, ip
 ):
     response = admin_client.post(path, json={"ip": ip, **extra})
@@ -35,7 +35,10 @@ def test_manual_block_of_protected_ip_without_override_is_409_and_writes_nothing
     assert response.status_code == 409
     assert response.json() == {"detail": "protected_range"}
     called = {str(call[0]).split(".")[0] for call in fake_repository.mock_calls}
-    assert called <= {"get_user_by_id"}, called
+    assert called <= {"get_user_by_id", "log_audit_event"}, called
+    fake_repository.log_audit_event.assert_called_once()
+    row = fake_repository.log_audit_event.call_args.kwargs
+    assert (row["outcome"], row["detail"]) == ("failure", "protected_range")
 
 
 @pytest.mark.parametrize(("path", "extra"), BLOCK_ROUTES[:2])
