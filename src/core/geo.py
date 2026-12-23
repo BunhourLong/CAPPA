@@ -15,7 +15,6 @@ DEFAULT_GEOIP_DB_PATHS = tuple(
         os.getenv("GEOIP_DB_PATH"),
         os.getenv("GEO_DB_PATH"),
         "data/GeoLite2-City.mmdb",
-        "geo/GeoLite2-City.mmdb",
         "/data/GeoLite2-City.mmdb",
     )
     if path
@@ -81,7 +80,6 @@ def lookup_ip_location(ip: str) -> dict[str, Any] | None:
 
     reader = get_geoip_reader()
     if reader is None:
-        _log_geo(f"GeoLite lookup failed for ip={ip} reason=reader_unavailable")
         return None
 
     try:
