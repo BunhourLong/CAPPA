@@ -594,7 +594,7 @@ describe('AlertsPage', () => {
     await ui.click(clearTrigger);
     expect(windowConfirm).not.toHaveBeenCalled();
     expect(clear).not.toHaveBeenCalled();
-    expectDescribed('Delete all alerts permanently? This cannot be undone.');
+    expectDescribed('Archive all alerts? They leave every list and stop counting toward blocks.');
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
     await ui.keyboard('{Escape}');
     expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull();

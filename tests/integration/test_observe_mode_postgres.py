@@ -99,12 +99,13 @@ def test_protected_override_and_audit(admin_api, pg_repo, blocklist_manager, pat
     body = {"ip": "127.0.0.8", **extra}
     assert admin_api.post(path, json=body).status_code == 409
     assert pg_repo.get_ip_reputation(body["ip"]) is None
-    assert not pg_repo.list_audit_events()
+    [refused] = pg_repo.list_audit_events()
+    assert (refused["action"], refused["outcome"], refused["detail"]) == (action, "failure", "protected_range")
     assert not _transition_count(pg_repo, body["ip"])
 
     assert admin_api.post(path, json={**body, "override_protected": True}).status_code == 200
-    [event] = pg_repo.list_audit_events()
-    assert event["action"] == f"{action}:override_protected"
+    [event, _refused] = pg_repo.list_audit_events()
+    assert (event["action"], event["outcome"]) == (f"{action}:override_protected", "success")
     assert _deny_lines(blocklist_manager) == {"deny 127.0.0.8;"}
 
 

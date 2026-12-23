@@ -849,7 +849,8 @@ export default function AlertsPage() {
                     scope: 'all',
                     busyKey: CLEAR_ALL_KEY,
                     stateKey: String(selectedAlertId),
-                    prompt: 'Delete all alerts permanently? This cannot be undone.',
+                    prompt:
+                      'Archive all alerts? They leave every list and stop counting toward blocks.',
                     tone: 'danger',
                     trigger: event.currentTarget,
                     execute: siemApi.clearAlerts,

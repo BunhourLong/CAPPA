@@ -502,7 +502,7 @@ def test_ensure_schema_serializes_with_advisory_lock_and_commits_per_ddl(pg_repo
     # Drop one index on ip_reputations and one on alerts so ensure_schema() must run DDL on both.
     with pg_repo.connection() as conn:
         conn.execute("DROP INDEX idx_ip_reputations_blocked_until")
-        conn.execute("DROP INDEX idx_alerts_hold_lookup")
+        conn.execute("DROP INDEX idx_alerts_hold_active")
         conn.commit()
 
     # Hold ROW EXCLUSIVE on alerts while ensure_schema() runs: ip_reputations DDL must commit
@@ -529,7 +529,7 @@ def test_ensure_schema_serializes_with_advisory_lock_and_commits_per_ddl(pg_repo
                         WHERE datname = current_database()
                           AND pid NOT IN (%s, %s)
                           AND wait_event_type = 'Lock'
-                          AND query LIKE '%%idx_alerts_hold_lookup%%'
+                          AND query LIKE '%%idx_alerts_hold_active%%'
                         """,
                         (blocker_pid, obs_pid),
                     ).fetchone()

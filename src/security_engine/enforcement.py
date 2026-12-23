@@ -364,6 +364,7 @@ class ReputationTransition:
     source_alert_ids: list[int] = field(default_factory=list)
     manual_or_auto: str = "auto"
     created_at: datetime = field(default_factory=utc_now)
+    actor: str | None = None  # None for automated changes
 
 
 def build_record_from_row(row: dict | None) -> IPReputationRecord | None:
