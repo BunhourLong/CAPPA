@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import os
-from collections import defaultdict, deque
 from datetime import timedelta
 
 from src.core.http_models import DetectionAlert, HTTPLogEvent
-from src.security_engine.detectors.base import Detector, is_static_asset
+from src.security_engine.detectors.base import Detector, PerIPState, is_static_asset
 
 
 def _positive_limit(name: str, override: int | None, default: int) -> int:
@@ -23,14 +22,14 @@ class RateAbuseDetector(Detector):
     def __init__(self, threshold: int | None = None, window_seconds: int | None = None) -> None:
         self.threshold = _positive_limit("RATE_ABUSE_THRESHOLD", threshold, 30)
         self.window = timedelta(seconds=_positive_limit("RATE_ABUSE_WINDOW_SECONDS", window_seconds, 60))
-        self._events_by_ip: dict[str, deque] = defaultdict(deque)
-        self._last_alert_at: dict[str, object] = {}
+        self._state_by_ip = PerIPState(self.window)
 
     def evaluate(self, event: HTTPLogEvent) -> list[DetectionAlert]:
         if is_static_asset(event):
             return []
 
-        history = self._events_by_ip[event.ip]
+        state = self._state_by_ip.touch(event.ip, event.timestamp)
+        history = state.events
         history.append(event.timestamp)
 
         while history and event.timestamp - history[0] > self.window:
@@ -39,11 +38,11 @@ class RateAbuseDetector(Detector):
         if len(history) < self.threshold:
             return []
 
-        last_alert_at = self._last_alert_at.get(event.ip)
+        last_alert_at = state.last_alert_at
         if last_alert_at and event.timestamp - last_alert_at <= self.window:
             return []
 
-        self._last_alert_at[event.ip] = event.timestamp
+        state.last_alert_at = event.timestamp
 
         return [
             DetectionAlert(

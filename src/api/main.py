@@ -256,6 +256,7 @@ def _require_admin(request: Request) -> tuple[UserSession | None, object]:
 _MAX_LOGIN_FAILURES = 5  # per account
 _IP_MAX_FAILURES = 20  # per source IP (covers credential-spray across accounts)
 _LOCKOUT_SECONDS = 300  # 5 minutes for both windows
+_MAX_LOCKOUT_ENTRIES = 10_000  # per store; usernames and IPs are attacker-chosen
 
 
 # username -> (fail_count, first_failure_timestamp)
@@ -277,12 +278,21 @@ def _remaining(store: dict[str, tuple[int, float]], key: str, max_fails: int) ->
 
 
 def _record_failure(store: dict[str, tuple[int, float]], key: str) -> None:
+    # The dict stays in first-failure order, so the oldest entries are at the front.
+    now = time.time()
     entry = store.get(key)
-    if entry and (time.time() - entry[1]) >= _LOCKOUT_SECONDS:
-        entry = None  # window expired — reset
-    count = (entry[0] if entry else 0) + 1
-    first = entry[1] if entry else time.time()
-    store[key] = (count, first)
+    if entry and (now - entry[1]) >= _LOCKOUT_SECONDS:
+        del store[key]  # window expired: re-insert at the back
+        entry = None
+    count, first = entry or (0, now)
+    store[key] = (count + 1, first)
+    # shortcut: flushing a lockout costs 10,000 password checks, which raises the bar without
+    # preventing it. Revisit in the T-015 auth audit.
+    while True:
+        oldest = next(iter(store))
+        if len(store) <= _MAX_LOCKOUT_ENTRIES and now - store[oldest][1] < _LOCKOUT_SECONDS:
+            break
+        del store[oldest]
 
 
 def _lockout_remaining(username: str) -> int:

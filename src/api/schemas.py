@@ -193,7 +193,8 @@ class DashboardStats(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    username: str = ""
+    # users.username and audit_logs.actor are 64 wide; the cap also bounds lockout memory.
+    username: str = Field(default="", max_length=64)
     password: str = ""
 
     @field_validator("username", "password")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+
 from src.core.http_models import DetectionAlert, HTTPLogEvent
 from src.security_engine.detectors import build_detectors
 from src.security_engine.enforcement_service import EnforcementService
@@ -15,6 +17,8 @@ class SecurityEngine:
         self.repository = repository or SecurityRepository()
         self.enforcement_service = enforcement_service or EnforcementService(repository=self.repository)
         self.detectors = build_detectors()
+        # Detector state is shared by concurrent /ingest-event threads. Never held around database work.
+        self._detector_lock = threading.Lock()
 
     def process_event(
         self,
@@ -45,8 +49,9 @@ class SecurityEngine:
             needs_sync: bool = checkpoint.get("needs_blocklist_sync", False)
         else:
             alerts = []
-            for detector in self.detectors:
-                alerts.extend(detector.evaluate(event))
+            with self._detector_lock:
+                for detector in self.detectors:
+                    alerts.extend(detector.evaluate(event))
 
             alerts_by_ip = {}
             for alert in alerts:

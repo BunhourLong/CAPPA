@@ -1,48 +1,69 @@
 from __future__ import annotations
 
-from collections import defaultdict, deque
+import os
+from dataclasses import dataclass
 from datetime import timedelta
 
 from src.core.http_models import DetectionAlert, HTTPLogEvent
-from src.security_engine.detectors.base import Detector
+from src.security_engine.detectors.base import Detector, IPState, PerIPState
+
+# Public paths as NGINX logs them, before any rewrite.
+_DEFAULT_LOGIN_PATHS = "/login,/siem/login,/siem/api/auth/login,/admin/login"
+_AUTH_FAILURE_CODES = frozenset({401, 403})
+
+
+def _login_paths(override: str | None) -> frozenset[str]:
+    raw_value = os.getenv("BRUTE_FORCE_LOGIN_PATHS", _DEFAULT_LOGIN_PATHS) if override is None else override
+    paths = frozenset(path.strip() for path in raw_value.split(","))
+    if not all(path.startswith("/") for path in paths):
+        raise ValueError("BRUTE_FORCE_LOGIN_PATHS must be a comma-separated list of paths starting with /")
+    return paths
+
+
+@dataclass(slots=True)
+class _LoginState(IPState):
+    failures_since_alert: int = 0
 
 
 class BruteForceDetector(Detector):
     def __init__(
         self,
-        login_path: str = "/login",
+        login_paths: str | None = None,
         threshold: int = 5,
         window_seconds: int = 300,
     ) -> None:
-        self.login_path = login_path
+        self.login_paths = _login_paths(login_paths)
         self.threshold = threshold
         self.window = timedelta(seconds=window_seconds)
-        self._attempts_by_ip: dict[str, deque] = defaultdict(deque)
-        self._failures_since_alert: dict[str, int] = defaultdict(int)
+        self._state_by_ip = PerIPState(self.window, _LoginState)
 
     def evaluate(self, event: HTTPLogEvent) -> list[DetectionAlert]:
-        if event.endpoint != self.login_path:
+        if event.endpoint not in self.login_paths:
+            return []
+        # A login path is also a page: only submissions and rejections are attempts.
+        if event.method.upper() != "POST" and event.status_code not in _AUTH_FAILURE_CODES:
             return []
 
-        attempts = self._attempts_by_ip[event.ip]
+        state = self._state_by_ip.touch(event.ip, event.timestamp)
+        attempts = state.events
         attempts.append((event.timestamp, event.status_code))
 
         while attempts and event.timestamp - attempts[0][0] > self.window:
             attempts.popleft()
 
-        failed_attempts = [status for _, status in attempts if status in {401, 403}]
+        failed_attempts = [status for _, status in attempts if status in _AUTH_FAILURE_CODES]
         repeated_attempts = len(attempts)
 
-        if event.status_code in {401, 403}:
-            self._failures_since_alert[event.ip] += 1
+        if event.status_code in _AUTH_FAILURE_CODES:
+            state.failures_since_alert += 1
 
         if len(failed_attempts) < self.threshold:
             return []
 
-        if self._failures_since_alert[event.ip] < self.threshold:
+        if state.failures_since_alert < self.threshold:
             return []
 
-        self._failures_since_alert[event.ip] = 0
+        state.failures_since_alert = 0
 
         return [
             DetectionAlert(

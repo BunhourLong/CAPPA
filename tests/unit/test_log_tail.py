@@ -670,7 +670,7 @@ def test_partial_commit_retry_preserves_stateful_alert_and_single_event(tmp_path
     enforcement.sync_blocklist.side_effect = flaky_sync
 
     engine = SecurityEngine(repository=repo, enforcement_service=enforcement)
-    engine.detectors = [BruteForceDetector(login_path="/login", threshold=2, window_seconds=300)]
+    engine.detectors = [BruteForceDetector(login_paths="/login", threshold=2, window_seconds=300)]
 
     svc = LogMonitorService(engine=engine, now_fn=lambda: FIXED_NOW)
 

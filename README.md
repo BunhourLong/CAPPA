@@ -165,6 +165,7 @@ Open `http://localhost/siem/login` and sign in with `SIEM_ADMIN_USERNAME` and `S
 | `PROTECTED_CIDRS` | empty | Comma-separated CIDRs never auto-blocked, on top of loopback, `TRUSTED_PROXY_CIDRS` and the compose subnet; manual blocks in these ranges return HTTP 409 until confirmed with JSON `"override_protected": true` |
 | `GEOIP_DB_PATH`, `GEOIP_ASN_DB_PATH` | `/data/GeoLite2-City.mmdb`, `/data/GeoLite2-ASN.mmdb` | Container paths to the MaxMind databases |
 | `RATE_ABUSE_THRESHOLD`, `RATE_ABUSE_WINDOW_SECONDS` | `30`, `60` | Dynamic requests per IP per window before a `rate_abuse` alert. Successful static assets do not count |
+| `BRUTE_FORCE_LOGIN_PATHS` | `/login`, `/siem/login`, `/siem/api/auth/login`, `/admin/login` | Login paths `brute_force` watches, comma-separated and matched exactly, as NGINX logs them. Empty, or an entry without a leading `/`, fails startup |
 | `SESSION_SECURE` | `false` | Set to `true` only after HTTPS is configured |
 
 `stack/.env.example` documents the remaining options, including the reputation tuning variables. On Docker Desktop, published ports can make every client appear as the gateway; send a request from another machine and confirm its IP is the first field of NGINX's `access.log`.
@@ -212,15 +213,15 @@ docker compose logs -f
 
 ## Detection Capabilities
 
-`build_detectors()` returns the eight detectors below. They implement `Detector.evaluate(HTTPLogEvent)` and run in sequence for each parsed line. The behavioural detectors keep per-IP sliding windows.
+`build_detectors()` returns the eight detectors below. They implement `Detector.evaluate(HTTPLogEvent)` and run in sequence for each parsed line. The behavioural detectors keep per-IP sliding windows, each capped at 10,000 IPs and dropped after the window plus two hours idle.
 
 | Detector | Alert type | What it catches | Thresholds | Severity |
 |---|---|---|---|---|
-| **BruteForceDetector** | `brute_force` | Failed logins on `/login` | 5 failures (401/403) in 300 s | Medium |
+| **BruteForceDetector** | `brute_force` | Failed logins on the login paths (`BRUTE_FORCE_LOGIN_PATHS`); only POSTs and 401/403 responses count | 5 failures (401/403) in 300 s | Medium |
 | **RateAbuseDetector** | `rate_abuse` | High dynamic-request volume from one IP (static assets excluded) | 30 requests in 60 s (`RATE_ABUSE_*`) | Medium |
 | **PayloadDetector** | `payload_sqli` | SQL injection in the decoded request target or user agent: `UNION SELECT`, `OR 1=1`, `DROP TABLE`, `information_schema`, SQL comment terminators | Pattern match | High |
 | **XSSPayloadDetector** | `xss_payload` | XSS signatures such as `<script>`, event handlers, `javascript:`, `<iframe>`, `eval(`, `document.cookie` | 13 patterns | High |
-| **CredentialStuffingDetector** | `credential_stuffing` | Auth failures spread across endpoints or user agents | 10 failures in 300 s, with 2+ endpoints or 3+ user agents | High if 3+ user agents, otherwise Medium |
+| **CredentialStuffingDetector** | `credential_stuffing` | Auth failures spread across endpoints or user agents | 10 failures in 300 s (GET/HEAD ignored), with 2+ endpoints or 3+ user agents | High if 3+ user agents, otherwise Medium |
 | **PathProbeDetector** | `404_spray` / `path_probe` | 404 spray and broad endpoint enumeration | 15 404s in 120 s, or 20 requests across 10+ unique paths in 120 s | Medium |
 | **ScrapingDetector** | `scraping` | Successful GET requests to many distinct endpoints | 50 GETs across 30+ unique endpoints in 60 s | Medium |
 | **UserAgentRotationDetector** | `user_agent_rotation` | User-agent cycling and generic bot clients | 5 distinct user agents in 300 s | High if a generic bot user agent is present, otherwise Medium |

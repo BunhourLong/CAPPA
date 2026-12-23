@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections import defaultdict, deque
 from datetime import timedelta
 
 from src.core.http_models import DetectionAlert, HTTPLogEvent
-from src.security_engine.detectors.base import Detector
+from src.security_engine.detectors.base import Detector, PerIPState
 
 _AUTH_FAILURE_CODES = frozenset({401, 403})
+# A rejected GET/HEAD is a session check (`/auth/me`), not a password attempt.
+_SESSION_CHECK_METHODS = frozenset({"GET", "HEAD"})
 _AUTH_PATH_FRAGMENTS = frozenset(
     {
         "login",
@@ -43,17 +44,17 @@ class CredentialStuffingDetector(Detector):
         self.failure_threshold = failure_threshold
         self.multi_ua_threshold = multi_ua_threshold
         self.window = timedelta(seconds=window_seconds)
-        self._failures_by_ip: dict[str, deque] = defaultdict(deque)
-        self._last_alert_at: dict[str, object] = {}
+        self._state_by_ip = PerIPState(self.window)
 
     def evaluate(self, event: HTTPLogEvent) -> list[DetectionAlert]:
-        if event.status_code not in _AUTH_FAILURE_CODES:
+        if event.status_code not in _AUTH_FAILURE_CODES or event.method.upper() in _SESSION_CHECK_METHODS:
             return []
         if not _is_auth_endpoint(event.endpoint):
             return []
 
         now = event.timestamp
-        failures = self._failures_by_ip[event.ip]
+        state = self._state_by_ip.touch(event.ip, now)
+        failures = state.events
         failures.append((now, event.endpoint, event.user_agent))
 
         while failures and now - failures[0][0] > self.window:
@@ -62,7 +63,7 @@ class CredentialStuffingDetector(Detector):
         if len(failures) < self.failure_threshold:
             return []
 
-        last_alert_at = self._last_alert_at.get(event.ip)
+        last_alert_at = state.last_alert_at
         if last_alert_at and now - last_alert_at <= self.window:
             return []
 
@@ -73,7 +74,7 @@ class CredentialStuffingDetector(Detector):
         if unique_endpoints < 2 and unique_uas < self.multi_ua_threshold:
             return []
 
-        self._last_alert_at[event.ip] = now
+        state.last_alert_at = now
         severity = "high" if unique_uas >= self.multi_ua_threshold else "medium"
         confidence = min(92, 50 + unique_uas * 8 + unique_endpoints * 4)
 

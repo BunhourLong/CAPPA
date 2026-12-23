@@ -143,3 +143,10 @@ xss_payload 203.0.113.92 - - [01/Jan/2026:11:00:05 +0000] "GET /search?q=%253Csc
 - 203.0.113.96 - - [01/Jan/2026:10:50:27 +0000] "GET /api/v1/items.js HTTP/1.1" 200 512 "-" "curl/8.4.0"
 - 203.0.113.96 - - [01/Jan/2026:10:50:28 +0000] "GET /api/v1/items.js HTTP/1.1" 200 512 "-" "curl/8.4.0"
 rate_abuse 203.0.113.96 - - [01/Jan/2026:10:50:29 +0000] "GET /api/v1/items.js HTTP/1.1" 200 512 "-" "curl/8.4.0"
+
+# IP 198.51.100.90: brute force on the real (mounted) login path, as NGINX logs it
+- 198.51.100.90 - - [01/Jan/2026:11:00:00 +0000] "POST /siem/api/auth/login HTTP/1.1" 401 214 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+- 198.51.100.90 - - [01/Jan/2026:11:00:01 +0000] "POST /siem/api/auth/login HTTP/1.1" 401 214 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+- 198.51.100.90 - - [01/Jan/2026:11:00:02 +0000] "POST /siem/api/auth/login HTTP/1.1" 401 214 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+- 198.51.100.90 - - [01/Jan/2026:11:00:03 +0000] "POST /siem/api/auth/login HTTP/1.1" 401 214 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+brute_force 198.51.100.90 - - [01/Jan/2026:11:00:04 +0000] "POST /siem/api/auth/login HTTP/1.1" 401 214 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"

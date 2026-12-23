@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from collections import defaultdict, deque
 from datetime import timedelta
 
 from src.core.http_models import DetectionAlert, HTTPLogEvent
-from src.security_engine.detectors.base import Detector, is_static_asset
+from src.security_engine.detectors.base import Detector, PerIPState, is_static_asset
 
 
 class ScrapingDetector(Detector):
@@ -22,8 +21,7 @@ class ScrapingDetector(Detector):
         self.request_threshold = request_threshold
         self.unique_endpoint_threshold = unique_endpoint_threshold
         self.window = timedelta(seconds=window_seconds)
-        self._requests_by_ip: dict[str, deque] = defaultdict(deque)
-        self._last_alert_at: dict[str, object] = {}
+        self._state_by_ip = PerIPState(self.window)
 
     def evaluate(self, event: HTTPLogEvent) -> list[DetectionAlert]:
         if is_static_asset(event):
@@ -35,7 +33,8 @@ class ScrapingDetector(Detector):
             return []
 
         now = event.timestamp
-        history = self._requests_by_ip[event.ip]
+        state = self._state_by_ip.touch(event.ip, now)
+        history = state.events
         history.append((now, event.endpoint))
 
         while history and now - history[0][0] > self.window:
@@ -48,11 +47,11 @@ class ScrapingDetector(Detector):
         if unique_endpoints < self.unique_endpoint_threshold:
             return []
 
-        last_alert_at = self._last_alert_at.get(event.ip)
+        last_alert_at = state.last_alert_at
         if last_alert_at and now - last_alert_at <= self.window:
             return []
 
-        self._last_alert_at[event.ip] = now
+        state.last_alert_at = now
         diversity_ratio = unique_endpoints / max(1, len(history))
         confidence = min(90, int(50 + diversity_ratio * 55))
 

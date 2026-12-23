@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import deque
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from src.core.http_models import DetectionAlert, HTTPLogEvent
-from src.security_engine.detectors.base import Detector, is_static_asset
+from src.security_engine.detectors.base import Detector, IPState, PerIPState, is_static_asset
+
+
+@dataclass(slots=True)
+class _ProbeState(IPState):
+    not_found: deque = field(default_factory=deque)
 
 
 class PathProbeDetector(Detector):
@@ -21,38 +27,37 @@ class PathProbeDetector(Detector):
         self.probe_request_threshold = probe_request_threshold
         self.probe_unique_path_threshold = probe_unique_path_threshold
         self.window = timedelta(seconds=window_seconds)
-        self._404s_by_ip: dict[str, deque] = defaultdict(deque)
-        self._requests_by_ip: dict[str, deque] = defaultdict(deque)
-        self._last_alert_at: dict[str, object] = {}
+        self._state_by_ip = PerIPState(self.window, _ProbeState)
 
     def evaluate(self, event: HTTPLogEvent) -> list[DetectionAlert]:
         if is_static_asset(event):
             return []
 
         now = event.timestamp
+        state = self._state_by_ip.touch(event.ip, now)
 
         if event.status_code == 404:
-            q404 = self._404s_by_ip[event.ip]
+            q404 = state.not_found
             q404.append((now, event.endpoint))
             while q404 and now - q404[0][0] > self.window:
                 q404.popleft()
 
-        all_reqs = self._requests_by_ip[event.ip]
+        all_reqs = state.events
         all_reqs.append((now, event.endpoint))
         while all_reqs and now - all_reqs[0][0] > self.window:
             all_reqs.popleft()
 
-        last_alert_at = self._last_alert_at.get(event.ip)
+        last_alert_at = state.last_alert_at
         if last_alert_at and now - last_alert_at <= self.window:
             return []
 
         # 404 spray: burst of not-found responses
         if event.status_code == 404:
-            recent_404s = self._404s_by_ip[event.ip]
+            recent_404s = state.not_found
             if len(recent_404s) >= self.spray_threshold:
                 unique_paths = len({ep for _, ep in recent_404s})
                 confidence = min(95, 60 + unique_paths * 2)
-                self._last_alert_at[event.ip] = now
+                state.last_alert_at = now
                 return [
                     DetectionAlert(
                         ip=event.ip,
@@ -78,7 +83,7 @@ class PathProbeDetector(Detector):
         unique_endpoints = {ep for _, ep in all_reqs}
         if len(all_reqs) >= self.probe_request_threshold and len(unique_endpoints) >= self.probe_unique_path_threshold:
             confidence = min(90, 50 + len(unique_endpoints) * 2)
-            self._last_alert_at[event.ip] = now
+            state.last_alert_at = now
             return [
                 DetectionAlert(
                     ip=event.ip,

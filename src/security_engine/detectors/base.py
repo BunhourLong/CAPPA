@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
+from collections import OrderedDict, deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 from src.core.http_models import DetectionAlert, HTTPLogEvent
 
@@ -116,6 +120,40 @@ def is_static_asset(event: HTTPLogEvent) -> bool:
     filename = segments[-1]
     extension_at = filename.rfind(".")
     return extension_at > 0 and filename[extension_at:] in _STATIC_EXTENSIONS
+
+
+MAX_TRACKED_IPS = 10_000
+# Ingest accepts timestamps +/-1 h, so one fast clock must not expire everyone else.
+_CLOCK_SKEW_SLACK = timedelta(hours=2)
+
+
+@dataclass(slots=True)
+class IPState:
+    events: deque = field(default_factory=deque)
+    last_alert_at: datetime | None = None
+
+
+class PerIPState[S: IPState]:
+    """One detector's per-IP state, bounded by idle time and count: IPs are attacker-chosen."""
+
+    def __init__(self, window: timedelta, factory: Callable[[], S] = IPState) -> None:
+        self._ttl = window + _CLOCK_SKEW_SLACK
+        self._factory = factory
+        self._entries: OrderedDict[str, tuple[datetime, S]] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def touch(self, ip: str, now: datetime) -> S:
+        """Return the IP's state, creating it if needed. `now` is the event's timestamp."""
+        entry = self._entries.get(ip)
+        state = entry[1] if entry else self._factory()
+        self._entries[ip] = (now, state)
+        self._entries.move_to_end(ip)
+        # Terminates: the entry just touched is last and idle for zero seconds.
+        while len(self._entries) > MAX_TRACKED_IPS or now - next(iter(self._entries.values()))[0] > self._ttl:
+            self._entries.popitem(last=False)
+        return state
 
 
 class Detector(ABC):

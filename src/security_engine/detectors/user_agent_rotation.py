@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from collections import defaultdict, deque
 from datetime import timedelta
 
 from src.core.http_models import DetectionAlert, HTTPLogEvent
-from src.security_engine.detectors.base import Detector
+from src.security_engine.detectors.base import Detector, PerIPState
 
 _GENERIC_BOT_PREFIXES = (
     "python-requests",
@@ -40,8 +39,7 @@ class UserAgentRotationDetector(Detector):
     ) -> None:
         self.ua_threshold = ua_threshold
         self.window = timedelta(seconds=window_seconds)
-        self._uas_by_ip: dict[str, deque] = defaultdict(deque)
-        self._last_alert_at: dict[str, object] = {}
+        self._state_by_ip = PerIPState(self.window)
 
     def evaluate(self, event: HTTPLogEvent) -> list[DetectionAlert]:
         ua = event.user_agent.strip()
@@ -49,7 +47,8 @@ class UserAgentRotationDetector(Detector):
             return []
 
         now = event.timestamp
-        history = self._uas_by_ip[event.ip]
+        state = self._state_by_ip.touch(event.ip, now)
+        history = state.events
         history.append((now, ua))
 
         while history and now - history[0][0] > self.window:
@@ -59,11 +58,11 @@ class UserAgentRotationDetector(Detector):
         if len(unique_uas) < self.ua_threshold:
             return []
 
-        last_alert_at = self._last_alert_at.get(event.ip)
+        last_alert_at = state.last_alert_at
         if last_alert_at and now - last_alert_at <= self.window:
             return []
 
-        self._last_alert_at[event.ip] = now
+        state.last_alert_at = now
         has_bot_ua = any(_is_generic_bot(u) for u in unique_uas)
         severity = "high" if has_bot_ua else "medium"
         confidence = min(88, 45 + len(unique_uas) * 7)
