@@ -19,12 +19,25 @@ describe('DeniedPage', () => {
     expect(screen.getByText('Access control')).toBeInTheDocument();
   });
 
-  it('renders the required role as text, not markup', async () => {
+  it('names the analyst requirement', async () => {
     signIn(user('readonly'));
-    renderApp(`/denied?required=${encodeURIComponent('<img src=x onerror=alert(1)>')}`);
-    expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
-    expect(document.querySelector('main img')).toBeNull();
+    renderApp('/denied?required=analyst');
+    expect(await screen.findByText(/Required role:/)).toHaveTextContent(
+      'Required role: analyst or above.',
+    );
   });
+
+  it.each(['<img src=x onerror=alert(1)>', 'Admin', 'admin. Call us'])(
+    'prints nothing for the unknown required role %j',
+    async (required) => {
+      signIn(user('readonly'));
+      renderApp(`/denied?required=${encodeURIComponent(required)}`);
+      await screen.findByRole('heading', { name: 'Access Denied' });
+      expect(screen.queryByText(/Required role:/)).toBeNull();
+      expect(screen.getByRole('main')).not.toHaveTextContent(required);
+      expect(document.querySelector('main img')).toBeNull();
+    },
+  );
 
   it('omits the required role line without the query parameter', async () => {
     signIn(user('readonly'));

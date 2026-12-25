@@ -52,9 +52,10 @@ export default function LoginPage() {
   const [params] = useSearchParams();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [touched, setTouched] = useState({ username: false, password: false });
   // Bumped per empty submit to re-insert the alerts: an unchanged alert is not read again.
   const [emptySubmits, setEmptySubmits] = useState(0);
+  // Only when focus cannot move: a focus move reads the message as the field's description.
+  const [announce, setAnnounce] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -62,8 +63,8 @@ export default function LoginPage() {
   const busyRef = useRef(false);
   // `signingOut` lives in the session, so a remounted page still sees a pending retry.
   const busy = submitting || session.signingOut;
-  const usernameMissing = touched.username && !username;
-  const passwordMissing = touched.password && !password;
+  const usernameMissing = emptySubmits > 0 && !username;
+  const passwordMissing = emptySubmits > 0 && !password;
 
   useEffect(() => {
     document.title = 'Cappa Login';
@@ -71,17 +72,21 @@ export default function LoginPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    const form = event.currentTarget;
     if (busyRef.current || session.signingOut) return;
     setShowPassword(false);
     if (!username || !password) {
+      const first = form.querySelector<HTMLElement>(username ? '#password' : '#username')!;
+      const focused = first === document.activeElement;
       // Render the error links first so focusing the field announces its message.
       flushSync(() => {
-        setTouched({ username: true, password: true });
         setEmptySubmits((n) => n + 1);
+        setAnnounce(focused);
       });
-      event.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      first.focus();
       return;
     }
+    setEmptySubmits(0);
     busyRef.current = true;
     setSubmitting(true);
     setError(null);
@@ -89,9 +94,12 @@ export default function LoginPage() {
       await session.login(username, password);
       void navigate(safeReturnUrl(params.get('returnUrl')));
     } catch (failure) {
+      // Chrome drops focus to <body> when it disables the button. Move it before the alert renders.
+      if (!form.contains(document.activeElement)) {
+        form.querySelector<HTMLElement>('#password')?.focus();
+      }
       setError(apiErrorMessage(failure));
       setPassword('');
-      setTouched((t) => ({ ...t, password: false }));
     } finally {
       busyRef.current = false;
       setSubmitting(false);
@@ -171,15 +179,17 @@ export default function LoginPage() {
                 aria-invalid={usernameMissing}
                 aria-describedby={usernameMissing ? 'username-required' : undefined}
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                onBlur={() => setTouched((t) => ({ ...t, username: true }))}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  setAnnounce(false);
+                }}
               />
               {usernameMissing && (
                 <p
                   key={emptySubmits}
                   id="username-required"
                   className={s['login__required']}
-                  role="alert"
+                  role={announce ? 'alert' : undefined}
                 >
                   Enter your username.
                 </p>
@@ -203,8 +213,10 @@ export default function LoginPage() {
                   aria-invalid={passwordMissing}
                   aria-describedby={passwordMissing ? 'password-required' : undefined}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onBlur={() => setTouched((t) => ({ ...t, password: true }))}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setAnnounce(false);
+                  }}
                 />
                 {/* Constant label with aria-pressed: a flipping label would read "Hide password, pressed". */}
                 <button
@@ -223,7 +235,7 @@ export default function LoginPage() {
                   key={emptySubmits}
                   id="password-required"
                   className={s['login__required']}
-                  role="alert"
+                  role={announce ? 'alert' : undefined}
                 >
                   Enter your password.
                 </p>

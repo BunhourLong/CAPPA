@@ -59,6 +59,16 @@ describe('LoginPage', () => {
     vi.spyOn(siemApi, 'alerts').mockResolvedValue(alertsView([]));
   });
 
+  async function startSignIn() {
+    let reject!: (error: unknown) => void;
+    vi.spyOn(siemApi, 'login').mockReturnValue(new Promise((_, no) => (reject = no)));
+    renderApp('/login');
+    await userEvent.type(await screen.findByLabelText('Username'), 'ana');
+    await userEvent.type(screen.getByLabelText('Password'), 'wrong');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    return () => act(async () => reject(new ApiError(401, 'Invalid username or password')));
+  }
+
   it('requires both fields before calling the API', async () => {
     const login = vi.spyOn(siemApi, 'login');
     renderApp('/login');
@@ -114,6 +124,110 @@ describe('LoginPage', () => {
       expect(login).not.toHaveBeenCalled();
     },
   );
+
+  it('shows both messages without an alert when an empty submit has to move focus', async () => {
+    renderApp('/login');
+    const username = await screen.findByLabelText('Username');
+    await userEvent.click(username);
+    for (let click = 0; click < 2; click++) {
+      await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByText('Enter your username.')).toBeInTheDocument();
+      expect(screen.getByText('Enter your password.')).toBeInTheDocument();
+      expect(username).toHaveFocus();
+    }
+  });
+
+  it('says nothing about a field the user only tabbed past', async () => {
+    renderApp('/login');
+    await userEvent.click(await screen.findByLabelText('Username'));
+    await userEvent.tab();
+    await userEvent.tab();
+
+    expect(screen.queryByText(/^Enter your/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText('Username')).not.toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Password')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('announces each message once per Enter when both fields are empty', async () => {
+    const messages = ['Enter your username.', 'Enter your password.'];
+    renderApp('/login');
+    await userEvent.click(await screen.findByLabelText('Username'));
+    await userEvent.keyboard('{Enter}');
+    const first = screen.getAllByRole('alert');
+    expect(first.map((alert) => alert.textContent)).toEqual(messages);
+
+    await userEvent.keyboard('{Enter}');
+    const second = screen.getAllByRole('alert');
+    expect(second.map((alert) => alert.textContent)).toEqual(messages);
+    expect(second.filter((alert) => first.includes(alert))).toEqual([]);
+  });
+
+  it('uses no alert when Enter has to move focus to the first empty field', async () => {
+    renderApp('/login');
+    await userEvent.click(await screen.findByLabelText('Password'));
+    await userEvent.keyboard('{Enter}');
+
+    expect(screen.getByLabelText('Username')).toHaveFocus();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('Enter your password.');
+  });
+
+  it.each([
+    ['Username', 'Password', 'Enter your username.'],
+    ['Password', 'Username', 'Enter your password.'],
+  ])(
+    'does not announce the %s message again while the user edits the field',
+    async (empty, filled, message) => {
+      renderApp('/login');
+      await userEvent.type(await screen.findByLabelText(filled), 'x');
+      await userEvent.click(screen.getByLabelText(empty));
+      await userEvent.keyboard('{Enter}');
+      await userEvent.keyboard('a{Backspace}');
+
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it('shows no password message when a failed sign-in clears the password', async () => {
+    let reject!: (error: unknown) => void;
+    vi.spyOn(siemApi, 'login').mockReturnValue(new Promise((_, no) => (reject = no)));
+    renderApp('/login');
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+    await userEvent.type(screen.getByLabelText('Username'), 'ana');
+    await userEvent.type(screen.getByLabelText('Password'), 'wrong{Enter}');
+    await act(async () => reject(new ApiError(401, 'Invalid username or password')));
+
+    expect(screen.getByLabelText('Password')).toHaveValue('');
+    expect(screen.getByLabelText('Password')).not.toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByText('Enter your password.')).toBeNull();
+  });
+
+  it('focuses the password before the error renders when focus left the form', async () => {
+    const fail = await startSignIn();
+    // Chrome blurs a button that becomes disabled; jsdom leaves it focused, so blur it here.
+    act(() => screen.getByRole('button', { name: 'Signing in…' }).blur());
+    expect(document.body).toHaveFocus();
+    const password = screen.getByLabelText('Password');
+    const alertOnFocus: (HTMLElement | null)[] = [];
+    password.addEventListener('focus', () => alertOnFocus.push(screen.queryByRole('alert')));
+    await fail();
+
+    expect(password).toHaveFocus();
+    expect(alertOnFocus).toEqual([null]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid username or password');
+  });
+
+  it('leaves focus in a field the user went back to while signing in', async () => {
+    const fail = await startSignIn();
+    await userEvent.click(screen.getByLabelText('Username'));
+    await fail();
+
+    expect(screen.getByLabelText('Username')).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid username or password');
+  });
 
   it('names the product and what it guarantees', async () => {
     renderApp('/login');

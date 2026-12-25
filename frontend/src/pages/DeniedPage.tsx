@@ -31,7 +31,7 @@ export default function DeniedPage() {
             Your account role <span className={s['denied__code']}>({user?.role})</span> does not
             have permission to access this resource.
           </p>
-          {required && (
+          {(required === 'analyst' || required === 'admin') && (
             <p className={s['denied__required']}>
               Required role: <span className={s['denied__code']}>{required}</span> or above.
             </p>
