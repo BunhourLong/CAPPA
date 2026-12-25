@@ -9,6 +9,8 @@
   --ink: #161513;
   --muted: #5e5a52;
   --rule: #d8d3c8;
+  /* Form-control and button borders: 3:1 against paper (WCAG 1.4.11). */
+  --rule-control: #898276;
   --rule-strong: #161513;
   --crit: #c81e1e;
   --hold: #b45309;
@@ -17,35 +19,17 @@
   --unknown: #9c968a;
   --crit-tint: #fbecea;
   --hold-tint: #fbf1e4;
-  --safe-tint: #eef6ef;
 
   --bg: var(--paper);
   --surface: var(--band);
-  --surface-muted: #efede6;
-  --card: var(--band);
   --inset: #efede6;
   --border: var(--rule);
   --border-faint: var(--rule);
-  --hover: var(--inset);
 
   --text: var(--ink);
-  --zinc-100: var(--ink);
-  --zinc-200: var(--ink);
-  --zinc-300: var(--ink);
-  --zinc-400: var(--muted);
-  --zinc-500: var(--muted);
-  --zinc-600: var(--muted);
-  --zinc-700: #898276;
-  --zinc-800: var(--inset);
-  --zinc-900: var(--band);
 
-  --red-300: #991b1b;
   --red-400: #7f1d1d;
-  --red-500: var(--crit);
   --red-800: #991b1b;
-  --amber-300: var(--throttle);
-  --amber-400: var(--hold);
-  --emerald-400: var(--safe);
 
   --radius: 0.25rem;
   --font-sans:
@@ -112,8 +96,7 @@ a {
   text-decoration: none;
 }
 
-:focus-visible,
-.panel input:focus-visible {
+:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
@@ -137,48 +120,6 @@ a {
   padding-inline: 1.5rem;
 }
 
-/* ── Surfaces ───────────────────────────────────────────────────────────── */
-
-.panel {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.panel__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 1rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.panel__title {
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--zinc-100);
-}
-
-.card {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  padding: 1rem;
-}
-
-.card__title {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: var(--zinc-100);
-}
-
-.card__subtitle {
-  margin-top: 0.25rem;
-  font-size: 0.875rem;
-  color: var(--zinc-400);
-}
-
 /* ── Buttons ────────────────────────────────────────────────────────────── */
 
 .btn {
@@ -186,12 +127,12 @@ a {
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
-  border: 1px solid var(--zinc-700);
+  border: 1px solid var(--rule-control);
   border-radius: var(--radius);
   background: transparent;
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
-  color: var(--zinc-300);
+  color: var(--ink);
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -201,7 +142,7 @@ a {
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--zinc-800);
+  background: var(--inset);
 }
 
 .btn:disabled {
@@ -212,7 +153,7 @@ a {
   padding: 0.375rem 0.75rem;
   font-size: 0.75rem;
   font-weight: 500;
-  color: var(--zinc-200);
+  color: var(--ink);
 }
 
 .btn--primary {
@@ -244,7 +185,7 @@ a {
 
 .btn--warning {
   border-color: var(--hold);
-  color: var(--amber-300);
+  color: var(--throttle);
 }
 
 .btn--warning:hover:not(:disabled) {
@@ -257,28 +198,22 @@ a {
 
 /* ── Form controls ──────────────────────────────────────────────────────── */
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
 .field__label {
   font-size: 0.75rem;
-  color: var(--zinc-500);
+  color: var(--muted);
 }
 
 .control {
-  border: 1px solid var(--zinc-700);
+  border: 1px solid var(--rule-control);
   border-radius: var(--radius);
   background: var(--bg);
   padding: 0.375rem 0.5rem;
   font-size: 0.875rem;
-  color: var(--zinc-200);
+  color: var(--ink);
 }
 
 .control::placeholder {
-  color: var(--zinc-600);
+  color: var(--muted);
 }
 
 /* ── Tables ─────────────────────────────────────────────────────────────── */
@@ -296,7 +231,7 @@ a {
 
 .data-table th {
   font-weight: 500;
-  color: var(--zinc-500);
+  color: var(--muted);
   white-space: nowrap;
 }
 
@@ -315,7 +250,7 @@ a {
 .empty-cell {
   padding-block: 1.5rem;
   text-align: center;
-  color: var(--zinc-500);
+  color: var(--muted);
 }
 
 /* ── Text ───────────────────────────────────────────────────────────────── */

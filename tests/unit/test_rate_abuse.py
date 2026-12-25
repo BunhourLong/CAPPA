@@ -77,6 +77,8 @@ def _rate_abuse_alerts(events) -> list[str]:
         "/siem/chunk-hvRrl_o-.js",
         "/siem/assets/main-4F3A9C2D.js",
         "/siem/favicon.ico",
+        "/favicon.svg",
+        "/siem/favicon.svg",
         "/assets/icons/logo-4F3A9C2D.svg",
         # Vite (React UI) bundles live under assets/, at the root or behind /siem/.
         "/assets/index-4F3A9C2D.js",
@@ -98,6 +100,8 @@ def test_successful_asset_gets_are_static(target):
         # Arbitrary root names and unhashed bundles are dynamic, not "any .js at root".
         "/main.js",
         "/dashboard-4F3A9C2D.js",
+        # Root static files count only at the root or behind the mount prefix.
+        "/x/favicon.svg",
         # A server-side extension anywhere in the compound name counts as dynamic,
         # even inside an asset directory.
         "/assets/upload.php.js",
