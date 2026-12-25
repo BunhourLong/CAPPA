@@ -9,8 +9,14 @@ import { apiUrl } from '../../core/base-path';
 import { joinPresent } from '../../core/format';
 import type { MapPoint } from '../../core/models';
 import { alertIpPath } from '../../core/shortcuts';
+import worldUrl from './world.svg';
 
 const WORLD_CENTER: L.LatLngTuple = [20, 0];
+// Leaflet clamps ±90 to Web Mercator's limit, the edges of world.svg.
+const WORLD_BOUNDS: L.LatLngBoundsLiteral = [
+  [-90, -180],
+  [90, 180],
+];
 const MAX_ACCURACY_RING_KM = 250;
 const SEVERITY_ORDER = ['low', 'medium', 'high'];
 
@@ -86,12 +92,10 @@ export function AttackMap({
     const map = L.map(host.current as HTMLDivElement, {
       zoomControl: true,
       attributionControl: true,
+      maxZoom: 6,
     }).setView(WORLD_CENTER, 2);
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-    }).addTo(map);
+    L.imageOverlay(worldUrl, WORLD_BOUNDS, { attribution: 'Natural Earth' }).addTo(map);
     const markers = L.layerGroup();
     markers.addTo(map);
 
