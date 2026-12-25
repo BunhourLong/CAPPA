@@ -490,10 +490,17 @@ def test_archived_alert_no_longer_holds_beside_a_live_one_of_the_same_kind(servi
 def test_every_hold_scan_uses_the_live_alert_index(pg_repo):
     # The recursive scans only pick (severity, type) pairs, so leaving archived rows in them
     # changes no result: it shows only as a scan that cannot use the partial index.
-    for n in range(20):
-        _alert(pg_repo, f"198.51.102.{n}")
     query, params = pg_repo._older_hold_query("198.51.102.1", before=NOW, **HOLD_QUERY)
     with pg_repo.connection() as conn:
+        # Enough rows, older than `before`: otherwise an ANALYZE (autovacuum runs one) can tip
+        # a scan to another index.
+        conn.execute(
+            "INSERT INTO alerts (ip, endpoint, type, severity, message, created_at) "
+            "SELECT '198.51.102.0'::inet + n, '/search', 'payload_sqli', 'high', 'x', "
+            "%s::timestamptz - n * interval '1 second' FROM generate_series(1, 2000) AS n",
+            (NOW,),
+        )
+        conn.execute("ANALYZE alerts")
         conn.execute("SET LOCAL enable_seqscan = off")
         conn.execute("SET LOCAL enable_bitmapscan = off")
         plan = conn.execute(sql.SQL("EXPLAIN (FORMAT JSON) ") + query, params).fetchone()["QUERY PLAN"]
