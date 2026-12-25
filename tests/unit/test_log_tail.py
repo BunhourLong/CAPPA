@@ -1340,16 +1340,16 @@ def test_info_level_skips_preview_line(tmp_path, monkeypatch):
 
 
 def test_sanitize_sample_linear_time_on_repeated_keywords():
-    # Repeated keyword adversarial input must run in linear time (<50ms) both at default cap and uncapped.
+    # Repeated keyword adversarial input must run in linear time (<50ms of CPU, so a busy machine can't fail it) both at default cap and uncapped.
     payload = "password" * 8000
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     sample = LogMonitorService._sanitize_sample(payload)
-    elapsed_default = time.perf_counter() - t0
+    elapsed_default = time.process_time() - t0
     assert len(sample) <= LogMonitorService.MAX_LOG_LINE_PREVIEW_LENGTH
     assert elapsed_default < 0.05, f"_sanitize_sample took {elapsed_default:.3f}s"
 
-    t1 = time.perf_counter()
+    t1 = time.process_time()
     sample_large = LogMonitorService._sanitize_sample(payload, max_len=100000)
-    elapsed_large = time.perf_counter() - t1
+    elapsed_large = time.process_time() - t1
     assert len(sample_large) == len(payload)
     assert elapsed_large < 0.05, f"_sanitize_sample(max_len=100000) took {elapsed_large:.3f}s"
