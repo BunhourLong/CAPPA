@@ -115,7 +115,7 @@ Then recreate NGINX: `docker compose up -d --force-recreate nginx`.
 
 - Docker and Docker Compose v2
 - The BookMark-Publisher repository checked out as a sibling directory (the stack builds it)
-- GeoLite2 City and ASN databases (`GeoLite2-City.mmdb`, `GeoLite2-ASN.mmdb`), downloaded free from [MaxMind](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) into `data/`
+- Optional: GeoLite2 City and ASN databases (`GeoLite2-City.mmdb`, `GeoLite2-ASN.mmdb`), downloaded free from [MaxMind](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data) into `data/`. Without them the app runs with location and ASN enrichment off
 
 ### Steps
 
@@ -148,6 +148,18 @@ curl http://localhost/siem          # → 301 to /siem/login
 ```
 
 Open `http://localhost/siem/login` and sign in with `SIEM_ADMIN_USERNAME` and `SIEM_ADMIN_PASSWORD`. The admin account is seeded at API startup only when the password is at least 12 characters; the API refuses to start while `SIEM_SESSION_SECRET` is a placeholder or shorter than 32 bytes.
+
+### GeoIP Databases (Optional)
+
+The databases are not in git. Create a free [MaxMind](https://www.maxmind.com/en/geolite2/signup) account, generate `GeoIP.conf` in the MaxMind portal, and keep it outside this repository (it holds your licence key). From the repository root run:
+
+```bash
+geoipupdate -f ~/GeoIP.conf -d data
+```
+
+Restart the API (`docker compose restart cybersiem_api` from `stack/`) after adding or updating the databases. MaxMind requires old copies to be deleted within 30 days of a new release, so run the updater regularly.
+
+This product includes GeoLite Data created by MaxMind.
 
 ### Key Environment Variables
 
@@ -186,8 +198,13 @@ mkdir ~/apps && cd ~/apps
 git clone https://github.com/BunhourLong/CYBERSIEM.git cybersiem
 git clone <bookmark-publisher-repository> bookmark-publisher
 
-# 4. Refresh the GeoIP databases if needed
+# 4. Download the GeoIP databases (optional)
+#    Run geoipupdate -f ~/GeoIP.conf -d data from ~/apps/cybersiem,
+#    or copy them from your machine with:
 scp GeoLite2-*.mmdb ubuntu@<EC2_IP>:~/apps/cybersiem/data/
+#    Upgrading a clone from when the databases were in git: the pull deletes
+#    them, or is refused if you had updated them. Move them out of data/, run
+#    "git restore data geo", pull, then move them back.
 
 # 5. Create .env
 cd ~/apps/cybersiem/stack
@@ -327,7 +344,7 @@ The build uses relative asset URLs (`./assets/...`) and reads `<base href>` for 
 
 ```
 cybersiem/
-├── data/                        # GeoLite2 City and ASN databases
+├── data/                        # GeoLite2 City and ASN databases (not in git)
 ├── docker/                      # Dockerfiles and PostgreSQL init SQL
 │   ├── api.Dockerfile
 │   ├── security_engine.Dockerfile

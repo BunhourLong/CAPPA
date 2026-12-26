@@ -17,13 +17,19 @@ const fake = vi.hoisted(() => {
   const state = {
     maps: [] as {
       container: HTMLElement;
+      options: { maxZoom?: number };
       remove: ReturnType<typeof vi.fn>;
       invalidateSize: ReturnType<typeof vi.fn>;
       setView: ReturnType<typeof vi.fn>;
       fitBounds: ReturnType<typeof vi.fn>;
     }[],
     popups: [] as unknown[],
-    tiles: [] as string[],
+    overlays: [] as {
+      url: string;
+      bounds: unknown;
+      options: { attribution?: string };
+      map?: unknown;
+    }[],
     markers: 0,
     rings: [] as number[],
   };
@@ -38,9 +44,10 @@ const fake = vi.hoisted(() => {
     return self;
   };
   const leaflet = {
-    map: (container: HTMLElement) => {
+    map: (container: HTMLElement, options: { maxZoom?: number }) => {
       const map = {
         container,
+        options,
         remove: vi.fn(),
         invalidateSize: vi.fn(),
         setView: vi.fn(() => map),
@@ -49,9 +56,14 @@ const fake = vi.hoisted(() => {
       state.maps.push(map);
       return map;
     },
-    tileLayer: (url: string) => {
-      state.tiles.push(url);
-      return layer();
+    imageOverlay: (url: string, bounds: unknown, options: { attribution?: string }) => {
+      const overlay: (typeof state.overlays)[number] = { url, bounds, options };
+      state.overlays.push(overlay);
+      return {
+        addTo: (map: unknown) => {
+          overlay.map = map;
+        },
+      };
     },
     layerGroup: () => ({ addTo: () => undefined, clearLayers: () => undefined }),
     circle: (_at: unknown, options: { radius: number }) => {
@@ -114,7 +126,7 @@ describe('AttackMap', () => {
   beforeEach(() => {
     fake.state.maps.length = 0;
     fake.state.popups.length = 0;
-    fake.state.tiles.length = 0;
+    fake.state.overlays.length = 0;
     fake.state.markers = 0;
     fake.state.rings.length = 0;
   });
@@ -202,11 +214,20 @@ describe('AttackMap', () => {
     link?.remove();
   });
 
-  it('uses light CARTO tiles and lists each geolocated origin once', () => {
+  it('draws the bundled world map and lists each geolocated origin once', () => {
     renderMap([point(), point(), point({ ip: '198.51.100.1', lat: Number.NaN })]);
-    expect(fake.state.tiles).toContain(
-      'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-    );
+    // One overlay for each map StrictMode made, and the live one is on the live map.
+    expect(fake.state.overlays).toHaveLength(fake.state.maps.length);
+    const overlay = fake.state.overlays.at(-1);
+    expect(overlay?.map).toBe(fake.state.maps.at(-1));
+    expect(overlay?.url).toMatch(/world\.svg$/);
+    expect(overlay?.url).not.toContain('//');
+    expect(overlay?.bounds).toEqual([
+      [-90, -180],
+      [90, 180],
+    ]);
+    expect(overlay?.options.attribution).toBe('Natural Earth');
+    expect(fake.state.maps.at(-1)?.options.maxZoom).toBe(6);
     const origins = screen.getByRole('group', { name: 'Origins, open alerts by IP' });
     expect(origins.querySelectorAll('a')).toHaveLength(1);
     expect(origins).toHaveTextContent('Paris, France');
