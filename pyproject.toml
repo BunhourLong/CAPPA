@@ -8,7 +8,7 @@ dependencies = [
     "plotly>=5.20.0",
     "geoip2>=5.4.0",
     "python-nmap>=0.7.1",
-    "fastapi>=0.168.1",
+    "fastapi>=0.168.4",
     "uvicorn[standard]>=0.57.0",
     "psycopg[binary]>=3.3.10",
     "psycopg-pool>=3.3.4",
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff==0.17.7", "httpx>=0.29.0"]
+dev = ["pytest>=8", "ruff==0.17.8", "httpx>=0.29.0"]
 
 [tool.uv]
 package = false
